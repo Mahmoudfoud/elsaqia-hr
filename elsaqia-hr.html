@@ -1072,7 +1072,7 @@ button,input,select,textarea{font-family:'Cairo',sans-serif}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signInAnonymously, createUserWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { initializeFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { initializeFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app-check.js";
 
 const firebaseConfig = {
@@ -1837,6 +1837,14 @@ window.openRepModal = (id=null) => {
   openM('mo-rep');
 };
 
+// رصيد الإجازة من خانة في الشاشة: فاضي = القيمة الافتراضية (أو القيمة الحالية عند التعديل)، رقم صالح = الرقم، غير كده = null (خطأ).
+// قبل كده كان parseFloat(el.value ?? 14) فالخانة الفاضية ('' مش null) كانت بتتحفظ NaN
+function parseBalanceField(elId, def) {
+  const v = String(document.getElementById(elId).value ?? '').trim();
+  if (v === '') return def;
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+}
 window.saveRep = async () => {
   const name = document.getElementById('rep-name').value.trim();
   const code = normalizeDigits(document.getElementById('rep-code').value.trim());
@@ -1851,12 +1859,13 @@ window.saveRep = async () => {
     phone: document.getElementById('rep-phone').value.trim(),
     departmentId: document.getElementById('rep-dept').value || null,
     hireDate: document.getElementById('rep-hire').value || null,
-    leaveBalanceRegular: parseFloat(document.getElementById('rep-leave-regular').value ?? 14),
-    leaveBalanceCasual: parseFloat(document.getElementById('rep-leave-casual').value ?? 7),
-    leaveBalanceMarriage: parseFloat(document.getElementById('rep-leave-marriage').value ?? 15),
+    leaveBalanceRegular: parseBalanceField('rep-leave-regular', _employees.find(x=>x.id===window._editRepId)?.leaveBalanceRegular ?? 14),
+    leaveBalanceCasual: parseBalanceField('rep-leave-casual', _employees.find(x=>x.id===window._editRepId)?.leaveBalanceCasual ?? 7),
+    leaveBalanceMarriage: parseBalanceField('rep-leave-marriage', _employees.find(x=>x.id===window._editRepId)?.leaveBalanceMarriage ?? 15),
     status: document.getElementById('rep-status').value,
     shiftId: null,
   };
+  if ([data.leaveBalanceRegular,data.leaveBalanceCasual,data.leaveBalanceMarriage].some(v=>v===null)) { toast('رصيد الإجازة غير صالح — أدخل رقمًا أو اتركه فارغًا', 'error'); return; }
   try {
     const oldCode = window._editRepId ? (_employees.find(x=>x.id===window._editRepId)?.code || null) : null;
     let empId = window._editRepId;
@@ -1992,12 +2001,13 @@ window.saveDriver = async () => {
     hireDate: document.getElementById('driver-hire').value || null,
     driverCheckinLocationId: document.getElementById('driver-checkin-loc').value || null,
     driverCheckoutLocationId: document.getElementById('driver-checkout-loc').value || null,
-    leaveBalanceRegular: parseFloat(document.getElementById('driver-leave-regular').value ?? 14),
-    leaveBalanceCasual: parseFloat(document.getElementById('driver-leave-casual').value ?? 7),
-    leaveBalanceMarriage: parseFloat(document.getElementById('driver-leave-marriage').value ?? 15),
+    leaveBalanceRegular: parseBalanceField('driver-leave-regular', _employees.find(x=>x.id===window._editDriverId)?.leaveBalanceRegular ?? 14),
+    leaveBalanceCasual: parseBalanceField('driver-leave-casual', _employees.find(x=>x.id===window._editDriverId)?.leaveBalanceCasual ?? 7),
+    leaveBalanceMarriage: parseBalanceField('driver-leave-marriage', _employees.find(x=>x.id===window._editDriverId)?.leaveBalanceMarriage ?? 15),
     status: document.getElementById('driver-status').value,
     shiftId: null,
   };
+  if ([data.leaveBalanceRegular,data.leaveBalanceCasual,data.leaveBalanceMarriage].some(v=>v===null)) { toast('رصيد الإجازة غير صالح — أدخل رقمًا أو اتركه فارغًا', 'error'); return; }
   try {
     const oldCode = window._editDriverId ? (_employees.find(x=>x.id===window._editDriverId)?.code || null) : null;
     let empId = window._editDriverId;
@@ -2363,17 +2373,18 @@ window.openEmpModal = (id=null) => {
   document.getElementById('emp-shift').value = e?.shiftId || '';
   document.getElementById('emp-location').value = e?.locationId || '';
   document.getElementById('emp-hire').value = e?.hireDate || '';
-  document.getElementById('emp-salary').value = e?.salary || '';
+  const effSal = e ? getSalaryConfigForDate(e, todayStr()) : null; // الراتب والاستقطاعات السارية اليوم (مصدر واحد: السجل التاريخي لو موجود)
+  document.getElementById('emp-salary').value = effSal?.salary || '';
   document.getElementById('emp-leave-regular').value = leaveBalanceOf(e,'regular');
   document.getElementById('emp-leave-casual').value = leaveBalanceOf(e,'casual');
   document.getElementById('emp-leave-marriage').value = leaveBalanceOf(e,'marriage');
   document.getElementById('emp-leave-eligibility-months').value = e?.leaveEligibilityMonths ?? '';
   document.getElementById('emp-permission-hours').value = (e?.permissionMinutesPerCycle != null) ? (e.permissionMinutesPerCycle/60) : '';
-  document.getElementById('emp-socins').value = e?.socialInsurance ?? '';
-  document.getElementById('emp-medins').value = e?.medicalInsurance ?? '';
+  document.getElementById('emp-socins').value = effSal?.socialInsurance ?? '';
+  document.getElementById('emp-medins').value = effSal?.medicalInsurance ?? '';
   document.getElementById('emp-insurance-start').value = e?.insuranceStartDate || '';
-  document.getElementById('emp-tax').value = e?.incomeTax ?? '';
-  document.getElementById('emp-incentive').value = e?.incentiveBase ?? '';
+  document.getElementById('emp-tax').value = effSal?.incomeTax ?? '';
+  document.getElementById('emp-incentive').value = effSal?.incentiveBase ?? '';
   document.getElementById('emp-salary-history-btn-wrap').innerHTML = id
     ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openSalaryHistoryModal('${id}')"><i class="fas fa-history"></i>تعديل تفاصيل الراتب بتاريخ سريان (سجل تاريخي)</button>`
     : `<div style="font-size:11.5px;color:var(--slate-500)">سيصبح السجل التاريخي للراتب متاحًا بعد حفظ بيانات الموظف لأول مرة</div>`;
@@ -2569,7 +2580,10 @@ function addMonthsToPeriod(periodStr, n) {
 function advanceEndPeriod(adv) { return addMonthsToPeriod(adv.startPeriod, adv.months-1); }
 // قيمة القسط في دورة معيّنة (0 لو الدورة برّه مدة السلفة) — آخر دورة بتاخد فرق التقريب
 function advanceDeductionForPeriod(adv, periodStr) {
-  if (adv.status !== 'active') return 0;
+  // ⚠️ دفعة 11: السلفة الملغاة بتحتفظ بأقساط الدورات اللي قبل دورة الإلغاء (cancelledAtPeriod) — اللي اتخصمت فعلًا، وبتفضل في أي إعادة حساب.
+  // سلفة ملغاة قديمة من غير cancelledAtPeriod: 0 في كل الدورات زي ما كانت (مفيش طريقة نعرف أنهي دورة اتخصمت).
+  if (adv.status === 'cancelled') { if (!adv.cancelledAtPeriod || periodStr >= adv.cancelledAtPeriod) return 0; }
+  else if (adv.status !== 'active') return 0;
   const end = advanceEndPeriod(adv);
   if (periodStr < adv.startPeriod || periodStr > end) return 0;
   return periodStr === end ? adv.lastMonthAmount : adv.monthlyAmount;
@@ -2586,7 +2600,7 @@ function advancePaidUpTo(adv, uptoPeriodStr) {
 }
 // إجمالي خصم كل السلف النشطة لموظف في دورة معيّنة
 function computeAdvanceDeductionForPeriod(advancesList, periodStr) {
-  return advancesList.filter(a=>a.status==='active').reduce((sum,a)=> sum + advanceDeductionForPeriod(a, periodStr), 0);
+  return advancesList.filter(a=>a.status==='active' || a.status==='cancelled').reduce((sum,a)=> sum + advanceDeductionForPeriod(a, periodStr), 0);
 }
 
 window.updateSalaryPreview = () => {
@@ -2662,6 +2676,12 @@ window.saveSalaryHistoryEntry = async (empId) => {
   if (!emp) return;
   const effectiveFrom = document.getElementById('sh-effective').value;
   if (!effectiveFrom) { toast('يُرجى اختيار تاريخ السريان', 'error'); return; }
+  if (!(parseFloat(document.getElementById('sh-salary').value) > 0)) { toast('يُرجى إدخال الراتب الأساسي (أكبر من صفر)', 'error'); return; }
+  const badMoney = [['sh-tax','ضريبة كسب العمل'],['sh-incentive','الحافز الأساسي'],['sh-socins','التأمين الاجتماعي'],['sh-medins','التأمين الطبي']].find(([id]) => { const raw = document.getElementById(id).value.trim(); if (raw === '') return false; const v = Number(raw); return !Number.isFinite(v) || v < 0; });
+  if (badMoney) { toast(`قيمة "${badMoney[1]}" غير صالحة — يجب أن تكون رقمًا لا يقل عن صفر`, 'error'); return; }
+  if (Array.isArray(emp.salaryHistory) && emp.salaryHistory.some(h => h.effectiveFrom === effectiveFrom)) {
+    toast('يوجد تعديل مسجّل بنفس تاريخ السريان — احذفه من السجل أولًا أو اختر تاريخًا آخر', 'error'); return;
+  }
   const newCfg = {
     salary: parseFloat(document.getElementById('sh-salary').value)||0,
     incomeTax: parseFloat(document.getElementById('sh-tax').value)||0,
@@ -2684,8 +2704,11 @@ window.saveSalaryHistoryEntry = async (empId) => {
   history.push({ effectiveFrom, ...newCfg, note, changedBy: CU.displayName||CU.email, changedAt: Date.now() });
   try {
     const before = { salary: emp.salary||0, incomeTax: emp.incomeTax||0, incentiveBase: emp.incentiveBase||0, socialInsurance: emp.socialInsurance||0, medicalInsurance: emp.medicalInsurance||0 };
-    await updateDoc(doc(db,'employees', empId), { salaryHistory: history, ...newCfg });
-    emp.salaryHistory = history; Object.assign(emp, newCfg); // تحديث فوري محليًا، مش هننتظر الـ listener عشان الشاشة تتحدث فورًا
+    // حقول الموظف = الإعدادات السارية اليوم (مش القيمة الجديدة لو تاريخها في المستقبل) — عشان أي شاشة بتقرأ منها ما تبقاش متقدمة على الحساب
+    const eff = getSalaryConfigForDate({ ...emp, salaryHistory: history }, todayStr());
+    const mirror = { salary: eff.salary||0, incomeTax: eff.incomeTax||0, incentiveBase: eff.incentiveBase||0, socialInsurance: eff.socialInsurance||0, medicalInsurance: eff.medicalInsurance||0 };
+    await updateDoc(doc(db,'employees', empId), { salaryHistory: history, ...mirror });
+    emp.salaryHistory = history; Object.assign(emp, mirror); // تحديث فوري محليًا، مش هننتظر الـ listener عشان الشاشة تتحدث فورًا
     await logAudit('تعديل راتب', empId, emp.name, { effectiveFrom, before, after: newCfg, note });
     toast('تم حفظ تعديل الراتب بنجاح — الحسابات السابقة لم تتأثر وبقيت كما هي', 'success');
     renderSalaryHistoryModal(empId);
@@ -2694,19 +2717,24 @@ window.saveSalaryHistoryEntry = async (empId) => {
 window.deleteSalaryHistoryEntry = async (empId, index) => {
   const emp = _employees.find(x=>x.id===empId);
   if (!emp || !Array.isArray(emp.salaryHistory)) return;
-  if (!(await confirmDialog('هل أنت متأكد من حذف هذا التعديل من السجل التاريخي؟ سيؤثر ذلك على حسابات أي فترة كانت تعتمد عليه.'))) return;
   const historySorted = [...emp.salaryHistory].sort((a,b)=> a.effectiveFrom < b.effectiveFrom ? 1 : -1);
   const toRemove = historySorted[index];
+  if (!toRemove) return;
+  // السجل الأصلي (القيم قبل أول تعديل) هو اللي بيحسب بيه كل الشهور القديمة — حذفه بيخلي الشهور دي تتحسب بالراتب الحالي
+  if (toRemove.effectiveFrom === '0000-01-01') { toast('لا يمكن حذف السجل الأصلي (القيم قبل أول تعديل) — هو أساس حساب الشهور القديمة', 'error'); return; }
+  if (!(await confirmDialog('هل أنت متأكد من حذف هذا التعديل من السجل التاريخي؟ سيؤثر ذلك على حسابات أي فترة كانت تعتمد عليه.'))) return;
   const newHistory = emp.salaryHistory.filter(h => h !== toRemove);
   try {
-    await updateDoc(doc(db,'employees', empId), { salaryHistory: newHistory });
-    emp.salaryHistory = newHistory;
+    // حقول الموظف بترجع تتطابق مع الإعدادات السارية اليوم بعد الحذف (قبل كده كانت بتفضل على قيمة التعديل المحذوف)
+    const eff = getSalaryConfigForDate({ ...emp, salaryHistory: newHistory }, todayStr());
+    const mirror = { salary: eff.salary||0, incomeTax: eff.incomeTax||0, incentiveBase: eff.incentiveBase||0, socialInsurance: eff.socialInsurance||0, medicalInsurance: eff.medicalInsurance||0 };
+    await updateDoc(doc(db,'employees', empId), { salaryHistory: newHistory, ...mirror });
+    emp.salaryHistory = newHistory; Object.assign(emp, mirror);
     await logAudit('حذف سجل راتب تاريخي', empId, emp.name, { removed: toRemove });
     toast('تم الحذف بنجاح', 'success');
     renderSalaryHistoryModal(empId);
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
 window.openPolicySettingsModal = () => {
   window._policySettingsDeptId = null; // نبدأ دايمًا من "الإعدادات العامة للشركة"
   renderPolicySettingsModal();
@@ -2775,15 +2803,25 @@ function renderPolicySettingsModal() {
 window.savePolicyHistoryEntry = async () => {
   const effectiveFrom = document.getElementById('ps-effective').value;
   if (!effectiveFrom) { toast('يُرجى اختيار تاريخ السريان', 'error'); return; }
+  // ⚠️ دفعة 11: معامل فاضي كان بيتحفظ 0 (فالإضافي أو خصم الغياب يبقى صفر بدون تنبيه). دلوقتي: فاضي/غير رقم/سالب = خطأ، وصفر صريح = تأكيد
+  const mults = [['ps-overtime','الساعة الإضافية'],['ps-extraday','اليوم الإضافي'],['ps-absence','خصم الغياب']].map(([id,label]) => {
+    const raw = document.getElementById(id).value.trim(); const v = raw === '' ? NaN : Number(raw); return { id, label, v };
+  });
+  const badMult = mults.find(m => !Number.isFinite(m.v) || m.v < 0);
+  if (badMult) { toast(`يُرجى إدخال قيمة صحيحة لمعامل "${badMult.label}" (رقم لا يقل عن صفر)`, 'error'); return; }
+  const zeroMults = mults.filter(m => m.v === 0);
+  if (zeroMults.length && !(await confirmDialog(`المعامل (${zeroMults.map(m=>m.label).join('، ')}) = صفر، يعني هذا البند لن يُحسب في المرتبات إطلاقًا من تاريخ السريان. هل أنت متأكد؟`))) return;
   const newEntry = {
     effectiveFrom,
-    overtimeMultiplier: parseFloat(document.getElementById('ps-overtime').value) || 0,
-    extraDayMultiplier: parseFloat(document.getElementById('ps-extraday').value) || 0,
-    absenceMultiplier: parseFloat(document.getElementById('ps-absence').value) || 0,
+    overtimeMultiplier: mults[0].v,
+    extraDayMultiplier: mults[1].v,
+    absenceMultiplier: mults[2].v,
     note: document.getElementById('ps-note').value.trim(),
     changedBy: CU.displayName||CU.email, changedAt: Date.now()
   };
   const deptId = window._policySettingsDeptId;
+  { const existingHist = deptId ? (_departments.find(d=>d.id===deptId)||{}).policyHistory : (_companySettings||{}).policyHistory;
+    if (Array.isArray(existingHist) && existingHist.some(h => h.effectiveFrom === effectiveFrom)) { toast('يوجد تعديل مسجّل بنفس تاريخ السريان — احذفه من السجل أولًا أو اختر تاريخًا آخر', 'error'); return; } }
   try {
     if (deptId) {
       const dept = _departments.find(d=>d.id===deptId);
@@ -2858,9 +2896,9 @@ window.saveEmployee = async () => {
     locationId: document.getElementById('emp-location').value || null,
     hireDate: document.getElementById('emp-hire').value || null,
     salary: parseFloat(document.getElementById('emp-salary').value) || 0,
-    leaveBalanceRegular: parseFloat(document.getElementById('emp-leave-regular').value ?? 14),
-    leaveBalanceCasual: parseFloat(document.getElementById('emp-leave-casual').value ?? 7),
-    leaveBalanceMarriage: parseFloat(document.getElementById('emp-leave-marriage').value ?? 15),
+    leaveBalanceRegular: parseBalanceField('emp-leave-regular', _employees.find(x=>x.id===window._editEmpId)?.leaveBalanceRegular ?? 14),
+    leaveBalanceCasual: parseBalanceField('emp-leave-casual', _employees.find(x=>x.id===window._editEmpId)?.leaveBalanceCasual ?? 7),
+    leaveBalanceMarriage: parseBalanceField('emp-leave-marriage', _employees.find(x=>x.id===window._editEmpId)?.leaveBalanceMarriage ?? 15),
     leaveEligibilityMonths: document.getElementById('emp-leave-eligibility-months').value !== '' ? parseFloat(document.getElementById('emp-leave-eligibility-months').value) : null,
     permissionMinutesPerCycle: document.getElementById('emp-permission-hours').value !== '' ? Math.round(parseFloat(document.getElementById('emp-permission-hours').value)*60) : null,
     socialInsurance: parseFloat(document.getElementById('emp-socins').value) || 0,
@@ -2874,6 +2912,29 @@ window.saveEmployee = async () => {
     resignDate: newStatus==='resigned' ? (document.getElementById('emp-resign-date').value || null) : null,
     isManager
   };
+  // ⚠️ دفعة 11: تحققات المدخلات (راتب فاضي كان بيتحفظ 0، واستقالة من غير تاريخ كانت بتستبعد الموظف من كل الشهور حتى الماضية)
+  if (newStatus === 'resigned' && !data.resignDate) { toast('يُرجى تحديد تاريخ الاستقالة — بدونه يُستبعد الموظف من كل الشهور بما فيها الماضية', 'error'); return; }
+  if (!(parseFloat(document.getElementById('emp-salary').value) > 0)) { toast('يُرجى إدخال الراتب الأساسي (أكبر من صفر)', 'error'); return; }
+  const badMoney = [['emp-socins','التأمين الاجتماعي'],['emp-medins','التأمين الطبي'],['emp-tax','ضريبة كسب العمل'],['emp-incentive','الحافز الأساسي']].find(([id]) => { const raw = document.getElementById(id).value.trim(); if (raw === '') return false; const v = Number(raw); return !Number.isFinite(v) || v < 0; });
+  if (badMoney) { toast(`قيمة "${badMoney[1]}" غير صالحة — يجب أن تكون رقمًا لا يقل عن صفر`, 'error'); return; }
+  if ([data.leaveBalanceRegular,data.leaveBalanceCasual,data.leaveBalanceMarriage].some(v=>v===null)) { toast('رصيد الإجازة غير صالح — أدخل رقمًا أو اتركه فارغًا', 'error'); return; }
+  // الراتب بمصدر واحد: لو الموظف له سجل مرتبات، أي تعديل في الراتب/الاستقطاعات من هنا بيتسجّل كتعديل جديد في السجل بتاريخ سريان اليوم
+  // (مش بيتكتب في حقول الموظف بس وبيتجاهله الحساب زي ما كان). الشهور السابقة بتفضل زي ما هي.
+  let salaryNote = null;
+  const editingEmp = window._editEmpId ? _employees.find(x=>x.id===window._editEmpId) : null;
+  if (editingEmp && Array.isArray(editingEmp.salaryHistory) && editingEmp.salaryHistory.length) {
+    const today = todayStr();
+    const cur = getSalaryConfigForDate(editingEmp, today);
+    const next = { salary:data.salary, incomeTax:data.incomeTax, incentiveBase:data.incentiveBase, socialInsurance:data.socialInsurance, medicalInsurance:data.medicalInsurance };
+    if (Object.keys(next).some(k => (cur[k]||0) !== (next[k]||0))) {
+      const history = [...editingEmp.salaryHistory];
+      const entry = { effectiveFrom: today, ...next, note:'تعديل من شاشة بيانات الموظف', changedBy: CU.displayName||CU.email, changedAt: Date.now() };
+      const same = history.findIndex(h => h.effectiveFrom === today);
+      if (same >= 0) history[same] = entry; else history.push(entry);
+      data.salaryHistory = history;
+      salaryNote = `تم تسجيل تعديل الراتب في سجل المرتبات بتاريخ سريان اليوم (${today}) — الشهور السابقة لم تتأثر`;
+    }
+  }
   // ⚠️ ميزة (دفعة 7): استرجاع من الاستقالة — بنقفل فترة الغياب دي في سجل تاريخي (employmentGaps)
   // بدل ما نمسح تاريخ الاستقالة، عشان الشهور اللي بينهم تفضل متجمّدة تمامًا في كل الحسابات، حتى لو
   // الموظف استقال ورجع أكتر من مرة عبر السنين. الرصيد مابيتلمسش خالص، وبصمته بتتمسح إجباريًا.
@@ -2892,7 +2953,7 @@ window.saveEmployee = async () => {
     if (empId) {
       await updateDoc(doc(db,'employees',empId), data);
     } else {
-      const ref = await addDoc(collection(db,'employees'), { ...data, createdAt:Date.now() });
+      const ref = await addDoc(collection(db,'employees'), { ...data, createdAt:Date.now(), passkeys:[] });
       empId = ref.id;
     }
     await syncEmployeeCode(empId, oldCode, data.code);
@@ -2908,6 +2969,7 @@ window.saveEmployee = async () => {
       }
     }
     toast(window._editEmpId ? 'تم تعديل بيانات الموظف بنجاح' : 'تمت إضافة الموظف بنجاح', 'success');
+    if (salaryNote) toast(salaryNote, 'success');
     closeM('mo-emp');
     window._editEmpId = null;
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
@@ -3081,7 +3143,10 @@ function calendarDatesBetween(dateFrom, dateTo) {
 // بيرجع الأيام الفعلية المحسوبة لطلب إجازة — من billableDates المحفوظة لو موجودة (طلب حديث)، وإلا
 // بيرجع للسلوك القديم (كل الأيام التقويمية) عشان الطلبات اللي اتسجّلت قبل هذا التحديث تفضل شغالة صح
 function billableDatesOf(r) {
-  return (r.billableDates && r.billableDates.length) ? r.billableDates : calendarDatesBetween(r.dateFrom, r.dateTo);
+  // ⚠️ دفعة 11: لو كل أيام الطلب بقت إجازات رسمية (billableDates فاضية بسبب تصحيح الإجازة الرسمية) القائمة الفاضية هي الصح —
+  // قبل كده كانت بترجع لكل أيام المدى وبتتحسب كأنها إجازة بالخصم في الكشف وفحص التعارض
+  if (Array.isArray(r.billableDates) && (r.billableDates.length || (r.holidayAdjustments && r.holidayAdjustments.length))) return r.billableDates;
+  return calendarDatesBetween(r.dateFrom, r.dateTo);
 }
 
 // بيتأكد إن مفيش سجل حضور فعلي (بصمة دخول أو انصراف) للموظف في أي يوم من أيام الإجازة المطلوبة —
@@ -3110,6 +3175,188 @@ function leaveBalanceOf(emp, type) {
   const t = LEAVE_TYPES[type] || LEAVE_TYPES.regular;
   return emp?.[t.field] ?? t.defaultBalance;
 }
+
+// ══════════════════════════════════════════════
+// دفتر رصيد الإجازة (دفعة 11) — كاتب واحد موحّد
+// بدل 5 أماكن بتعدّل الرصيد والكشف كلٌّ على كيفه: كل تعديل بقى معاملة (transaction) واحدة بتتأكد من الحالة جوّاها.
+// الكشف الشهري بيحفظ leaveBalanceByType = اللي اتخصم فعلًا من رصيد الموظف في الشهر ده حسب النوع (مصدر الحقيقة)،
+// فحفظ الكشف مبقاش بيخمّن "اتزامن ولا لأ" ومبقاش بيخصم تاني اللي الاعتماد خصمه.
+// ══════════════════════════════════════════════
+const LEAVE_TYPE_KEYS = ['regular','casual','marriage'];
+const r2 = x => Math.round((Number(x)||0)*100)/100;
+function emptyByType() { return { regular:0, casual:0, marriage:0 }; }
+function normByType(b) { const o = emptyByType(); LEAVE_TYPE_KEYS.forEach(k=>{ o[k] = Math.max(0, r2(b?.[k])); }); return o; }
+function sumByType(b) { return r2(LEAVE_TYPE_KEYS.reduce((s,k)=>s+(b?.[k]||0),0)); }
+function activeLeaveTypes(b) { return LEAVE_TYPE_KEYS.filter(k => (b?.[k]||0) > 0); }
+function dominantLeaveType(b, fallback) { let best=null, bv=0; LEAVE_TYPE_KEYS.forEach(k=>{ if ((b?.[k]||0) > bv) { bv = b[k]; best = k; } }); return best || fallback || 'regular'; }
+class NegativeLeaveBalanceError extends Error { constructor(msg) { super(msg||'سيصبح رصيد الإجازة سالبًا'); this.name = 'NegativeLeaveBalanceError'; } }
+
+// الأيام اللي اتخصمت من الرصيد فعلًا عن طريق طلبات إجازة معتمدة (ومعتمدة بس) في دورة معيّنة، حسب النوع
+async function approvedLeaveByTypeForPeriod(empId, period) {
+  const b = emptyByType();
+  const snap = await getDocs(query(collection(db,'leaveRequests'), where('employeeId','==',empId), where('status','==','approved')));
+  snap.docs.forEach(d => {
+    const r = d.data(); const t = LEAVE_TYPES[r.leaveType] ? r.leaveType : 'regular';
+    const per = allocateLeaveDaysAcrossPeriods(billableDatesOf(r), r.daysFromBalance||0);
+    if (per[period]) b[t] = r2(b[t] + per[period].fromBalance);
+    (r.cutRefunds||[]).forEach(c => { if (periodForDate(c.date) === period) b[t] = Math.max(0, r2(b[t] - c.days)); });
+  });
+  return b;
+}
+// اللي اتخصم فعلًا من الرصيد لكشف معيّن — للكشوف القديمة (قبل الدفتر) بنستنتجه من النوع المحفوظ أو من الطلبات المعتمدة
+async function resolveSheetByType(empId, period, sheet) {
+  if (sheet && sheet.leaveBalanceByType) return normByType(sheet.leaveBalanceByType);
+  const total = r2(sheet?.leaveFromBalance);
+  if (!sheet || total <= 0) return emptyByType();
+  if (sheet.leaveFromBalanceType != null) { const b = emptyByType(); b[LEAVE_TYPES[sheet.leaveFromBalanceType] ? sheet.leaveFromBalanceType : 'regular'] = total; return b; }
+  const b = await approvedLeaveByTypeForPeriod(empId, period);
+  let excess = r2(sumByType(b) - total); // مفيش خصم من الرصيد يتحسب أكتر من اللي مكتوب في الكشف
+  for (const k of ['marriage','casual','regular']) { if (excess <= 0) break; const cut = Math.min(b[k], excess); b[k] = r2(b[k]-cut); excess = r2(excess-cut); }
+  return b;
+}
+async function planSheet(empId, period) {
+  const snap = await getDocs(query(collection(db,'monthlySheets'), where('employeeId','==',empId), where('period','==',period)));
+  if (snap.empty) return { exists:false, ref: doc(collection(db,'monthlySheets')), byType: emptyByType() };
+  const d = snap.docs[0];
+  return { exists:true, ref: d.ref, byType: await resolveSheetByType(empId, period, d.data()) };
+}
+// بيبني مستند الكشف الجديد بعد تعديل الدفتر. leaveTotal (اختياري) = الإجمالي اللي كتبه المستخدم بالظبط (للكشوف القديمة اللي فيها رقم يدوي)
+function sheetAfterLeaveChange(sheet, empId, period, byType, add, unpaid, note, extra, leaveTotal) {
+  const base = sheet ? { ...sheet } : { employeeId:empId, period, leaveFromBalance:0, leaveUnpaid:0, sickLeave:0, absence:0, personalPermission:0, penaltyDays:0, rewardDays:0, overtimeHours:0, extraDays:0, notes:'', createdAt:Date.now() };
+  const nb = normByType(byType); let addSum = 0;
+  LEAVE_TYPE_KEYS.forEach(k => { const a = add?.[k]||0; if (a) { nb[k] = Math.max(0, r2(nb[k] + a)); addSum = r2(addSum + a); } });
+  Object.assign(base, extra||{});
+  base.leaveFromBalance = leaveTotal != null ? Math.max(0, r2(leaveTotal)) : Math.max(0, r2((base.leaveFromBalance||0) + addSum));
+  base.leaveUnpaid = Math.max(0, r2((base.leaveUnpaid||0) + (unpaid||0)));
+  base.leaveBalanceByType = nb;
+  base.leaveFromBalanceType = dominantLeaveType(nb, base.leaveFromBalanceType || 'regular');
+  if (note) base.notes = (base.notes ? base.notes+' | ' : '') + note;
+  base.updatedAt = Date.now();
+  return base;
+}
+// بيحسب تعديل "حفظ الكشف": المستخدم بيكتب إجمالي T ونوع S. بيرجّع add = التغيير في اللي اتخصم فعلًا من كل نوع
+function planLeaveSave(byType, T, S) {
+  const B = normByType(byType); const cur = sumByType(B); T = Math.max(0, r2(T));
+  const act = activeLeaveTypes(B); const add = {}; const delta = r2(T - cur);
+  if (act.length > 1) {
+    // كشف فيه أكتر من نوع: النوع مبيتغيّرش من هنا. الزيادة على النوع السائد، والنقص بيبدأ من الأكبر
+    if (delta > 0) add[dominantLeaveType(B)] = delta;
+    else if (delta < 0) { let left = -delta; [...act].sort((x,y)=>B[y]-B[x]).forEach(k => { if (left <= 0) return; const cut = Math.min(B[k], left); add[k] = -cut; left = r2(left-cut); }); }
+    return { add };
+  }
+  const oldT = act[0] || null; const S2 = LEAVE_TYPES[S] ? S : 'regular';
+  if (!oldT || oldT === S2) { if (delta) add[S2] = delta; return { add }; }
+  add[oldT] = -B[oldT]; add[S2] = T; // نوع واحد اتغيّر: رجّع القديم كله واخصم الجديد كله
+  return { add };
+}
+// المعاملة الموحّدة: رصيد الموظف + كشف/كشوف الشهور + مستند الطلب (وأي مستندات تانية) — كلها أو ولا حاجة، والقيم كلها تتقرا جوّاها
+async function leaveTx({ empId, reqRef, periods, compute, extraRefs }) {
+  const plans = {};
+  for (const p of periods) plans[p] = await planSheet(empId, p);
+  const empRef = doc(db,'employees',empId);
+  return await runTransaction(db, async (tx) => {
+    const empSnap = await tx.get(empRef);
+    if (!empSnap.exists()) throw new Error('الموظف غير موجود');
+    const reqSnap = reqRef ? await tx.get(reqRef) : null;
+    const req = reqSnap && reqSnap.exists() ? reqSnap.data() : null;
+    const extras = [];
+    for (const ref of (extraRefs||[])) { const s = await tx.get(ref); extras.push(s.exists() ? s.data() : null); }
+    const sheets = {};
+    for (const p of periods) {
+      const pl = plans[p]; const snap = pl.exists ? await tx.get(pl.ref) : null;
+      const data = snap && snap.exists() ? snap.data() : null;
+      sheets[p] = { ref: pl.ref, data, byType: data ? (data.leaveBalanceByType ? normByType(data.leaveBalanceByType) : pl.byType) : emptyByType() };
+    }
+    const emp = empSnap.data();
+    const c = compute({ emp, req, sheets, extras });
+    const empPatch = {};
+    for (const [t,d] of Object.entries(c.balanceDelta||{})) {
+      if (!d) continue;
+      const nb = r2(leaveBalanceOf(emp,t) + d);
+      if (d < 0 && nb < 0 && !c.allowNegative) throw new NegativeLeaveBalanceError(); // الخصم هو اللي بيتأكد منه — الرد (رفض/حذف/قطع) مش بيتمنع لو الرصيد لسه سالب بعده
+      empPatch[LEAVE_TYPES[t].field] = nb;
+    }
+    const byPeriod = {};
+    (c.sheetOps||[]).forEach(op => {
+      if (!sheets[op.period]) throw new Error('فترة غير مخطَّط لها: '+op.period);
+      const o = byPeriod[op.period] || (byPeriod[op.period] = { add:{}, unpaid:0, notes:[], extra:null, leaveTotal:null });
+      Object.entries(op.add||{}).forEach(([k,v]) => { o.add[k] = r2((o.add[k]||0) + v); });
+      o.unpaid = r2(o.unpaid + (op.unpaid||0)); if (op.note) o.notes.push(op.note);
+      if (op.extra) o.extra = { ...(o.extra||{}), ...op.extra }; if (op.leaveTotal != null) o.leaveTotal = op.leaveTotal;
+    });
+    for (const p in byPeriod) {
+      const o = byPeriod[p], sh = sheets[p];
+      const nd = sheetAfterLeaveChange(sh.data, empId, p, sh.byType, o.add, o.unpaid, o.notes.join(' | ')||null, o.extra, o.leaveTotal);
+      if (sh.data) tx.update(sh.ref, nd); else tx.set(sh.ref, nd);
+    }
+    if (Object.keys(empPatch).length) tx.update(empRef, empPatch);
+    if (reqRef) { if (c.reqDelete) tx.delete(reqRef); else if (c.reqPatch) tx.update(reqRef, c.reqPatch); }
+    (c.extraPatches||[]).forEach(ep => tx.update(ep.ref, ep.patch));
+    (c.creates||[]).forEach(cr => tx.set(doc(collection(db,cr.col)), cr.data));
+    return { emp, req, sheets, meta: c.meta };
+  });
+}
+// عكس أثر طلب إجازة معتمد (رفض بعد الاعتماد / حذف): نفس توزيع الاعتماد بالظبط، مطروحًا منه اللي اترجّع بقطع الإجازة قبل كده
+function leaveReversal(req) {
+  const type = LEAVE_TYPES[req.leaveType] ? req.leaveType : 'regular';
+  const from = r2(req.daysFromBalance||0);
+  const per = allocateLeaveDaysAcrossPeriods(billableDatesOf(req), from);
+  let cutTotal = 0;
+  (req.cutRefunds||[]).forEach(c => { const p = periodForDate(c.date); if (per[p]) per[p].fromBalance = Math.max(0, r2(per[p].fromBalance - c.days)); cutTotal = r2(cutTotal + c.days); });
+  const refund = Math.max(0, r2(from - cutTotal));
+  const ops = Object.entries(per).map(([period,v]) => ({ period, add: v.fromBalance ? { [type]: -v.fromBalance } : {}, unpaid: -v.unpaid, note: `تصحيح تلقائي: إلغاء أثر طلب إجازة (${LEAVE_TYPES[type].label}) من ${req.dateFrom} لـ${req.dateTo}` }));
+  return { type, refund, ops, periods: Object.keys(per) };
+}
+// اعتماد نهائي لطلب إجازة (الموافقتين اكتملوا): بيخصم الرصيد ويكتب الكشف ويغيّر الحالة في معاملة واحدة، وبيرفض لو الطلب اتبتّ فيه قبل كده
+async function finalizeLeaveApproval(id, patch, override) {
+  const reqRef = doc(db,'leaveRequests',id);
+  const pre = await getDoc(reqRef);
+  if (!pre.exists()) throw new Error('الطلب غير موجود');
+  const r0 = pre.data(); const dates0 = billableDatesOf(r0);
+  const periods = [...new Set(dates0.map(periodForDate))];
+  const res = await leaveTx({ empId: r0.employeeId, reqRef, periods, compute: ({ emp, req }) => {
+    if (!req) throw new Error('الطلب غير موجود');
+    if (req.status !== 'pending') throw new Error(`تعذّر اعتماد الطلب — تم البتّ فيه بالفعل (الحالة: ${req.status==='approved'?'معتمد':req.status==='rejected'?'مرفوض':req.status}).`);
+    const dates = billableDatesOf(req);
+    if (JSON.stringify(dates) !== JSON.stringify(dates0)) throw new Error('تغيّر الطلب أثناء الاعتماد — أعد المحاولة.');
+    const leaveType = LEAVE_TYPES[req.leaveType] ? req.leaveType : 'regular';
+    const eligible = !!override || hasSixMonthsService(emp, req.dateFrom, leaveType);
+    const from = eligible ? r2(Math.min(req.daysCount, Math.max(0, leaveBalanceOf(emp, leaveType)))) : 0; // لو لسه ما كملش 6 شهور: الإجازة كلها بالخصم من غير ما تمس رصيده
+    const unpaid = r2(req.daysCount - from);
+    const per = allocateLeaveDaysAcrossPeriods(dates, from);
+    return {
+      balanceDelta: from > 0 ? { [leaveType]: -from } : {},
+      sheetOps: Object.entries(per).map(([period,v]) => ({ period, add: v.fromBalance ? { [leaveType]: v.fromBalance } : {}, unpaid: v.unpaid,
+        note: v.unpaid>0 ? `${LEAVE_TYPES[leaveType].label} بالخصم ${v.unpaid} يوم (ضمن الفترة من ${req.dateFrom} لغاية ${req.dateTo})` : null })),
+      reqPatch: { ...patch, status:'approved', daysFromBalance: from, daysUnpaid: unpaid, sixMonthOverride: !!override, sixMonthEligible: eligible },
+      meta: { leaveType, from, unpaid, req }
+    };
+  }});
+  const m = res.meta;
+  await logAudit('اعتماد طلب إجازة (خصم رصيد)', m.req.employeeId, m.req.employeeName, { leaveType:m.leaveType, dateFrom:m.req.dateFrom, dateTo:m.req.dateTo, daysFromBalance:m.from, daysUnpaid:m.unpaid, sixMonthOverride: !!override });
+  return res;
+}
+// رفض/حذف طلب: لو كان معتمد بيتعكس أثره (رصيد + كشف) في نفس المعاملة، ولو لأ بيتغيّر/يتمسح بس
+async function revokeLeaveRequest(id, mode, patch) {
+  const reqRef = doc(db,'leaveRequests',id);
+  const pre = await getDoc(reqRef);
+  if (!pre.exists()) throw new Error('الطلب غير موجود (ربما تم حذفه بالفعل)');
+  const r0 = pre.data();
+  const periods = r0.status === 'approved' ? leaveReversal(r0).periods : [];
+  const res = await leaveTx({ empId: r0.employeeId, reqRef, periods, compute: ({ req }) => {
+    if (!req) throw new Error('الطلب غير موجود (ربما تم حذفه بالفعل)');
+    if (mode === 'reject' && req.status === 'rejected') return { meta:{ noop:true, req } };
+    const wasApproved = req.status === 'approved';
+    const rv = wasApproved ? leaveReversal(req) : null;
+    const out = { meta:{ wasApproved, req, refund: rv ? rv.refund : 0 } };
+    if (rv) { out.balanceDelta = rv.refund ? { [rv.type]: rv.refund } : {}; out.sheetOps = rv.ops; }
+    if (mode === 'delete') out.reqDelete = true;
+    else out.reqPatch = { ...patch, status:'rejected', ...(wasApproved ? { revokedAfterApproval:true, revokedDaysFromBalance: r2(req.daysFromBalance||0) } : {}) };
+    return out;
+  }});
+  return res.meta;
+}
+
 // هل كان الموظف معيّناً وشغال بالفعل في هذا التاريخ؟ (بيراعي تاريخ التعيين وتاريخ الاستقالة لو موجودين)
 // - من غير تاريخ تعيين مسجّل: يُعتبر موجوداً دائماً (توافقاً مع البيانات القديمة)
 // - مستقيل من غير تاريخ استقالة مسجّل: يُستبعد دائمًا (نفس السلوك القديم قبل إضافة الحقل، لحد ما يتسجل تاريخه)
@@ -3156,7 +3403,10 @@ function allocateLeaveDaysAcrossPeriods(billableDates, daysFromBalance) {
   billableDates.forEach((ds, i) => {
     const p = periodForDate(ds);
     if (!result[p]) result[p] = { fromBalance:0, unpaid:0 };
-    if (i < daysFromBalance) result[p].fromBalance++; else result[p].unpaid++;
+    // ⚠️ دفعة 11: بيدعم الكسور (نص يوم من الرصيد): اليوم رقم i ياخد من الرصيد min(1, المتبقي). قبل كده أي كسر كان بيتحسب يوم كامل في الكشف
+    const fb = Math.min(1, Math.max(0, daysFromBalance - i));
+    result[p].fromBalance = r2(result[p].fromBalance + fb);
+    result[p].unpaid = r2(result[p].unpaid + (1 - fb));
   });
   return result;
 }
@@ -3429,7 +3679,14 @@ window.kioskSubmitCode = async () => {
     if (!secAuth.currentUser) await signInAnonymously(secAuth);
     const codeDoc = await getDoc(doc(secDb,'employeeCodes', code));
     if (!codeDoc.exists()) { kioskRenderCodeEntry('هذا الكود غير صحيح أو غير موجود'); return; }
-    const empDoc = await getDoc(doc(secDb,'employees', codeDoc.data().employeeId));
+    let empDoc;
+    try { empDoc = await getDoc(doc(secDb,'employees', codeDoc.data().employeeId)); }
+    catch(readErr) {
+      // القاعدة بترفض قراءة مستند موظف مستقيل (permission-denied) بعد ما كود الموظف نفسه اتقرا بنجاح —
+      // بنعرض نفس رسالة الكود الغلط بدل رسالة إنجليزية تقنية، ومن غير ما نكشف إنه مستقيل
+      if (readErr && readErr.code === 'permission-denied') { kioskRenderCodeEntry('هذا الكود غير صحيح أو غير موجود'); return; }
+      throw readErr;
+    }
     if (!empDoc.exists() || empDoc.data().status === 'resigned') { kioskRenderCodeEntry('هذا الكود غير صحيح أو غير موجود'); return; }
     window._kioskEmp = { id: empDoc.id, ...empDoc.data() };
     localStorage.setItem('elsaqia_kiosk_emp', empDoc.id);
@@ -4410,7 +4667,9 @@ window.kioskDoAction = async (type) => {
     window._kioskInstantPermContext = null;
     await kioskLoadStatus();
     const wrap = document.getElementById('kiosk-body');
-    wrap.innerHTML += `<div class="auth-err">${formatFirestoreError('', {message: e.message||e.code}).replace(/^: /,'')}</div>`;
+    // إلغاء المستخدم لنافذة البصمة (أو انتهاء مهلتها من المتصفح) = NotAllowedError برسالة إنجليزية تقنية من المتصفح نفسه
+    const kioskErrMsg = (e && e.name === 'NotAllowedError') ? 'تم إلغاء عملية البصمة أو انتهت مهلتها — حاول مرة أخرى' : (e.message||e.code);
+    wrap.innerHTML += `<div class="auth-err">${formatFirestoreError('', {message: kioskErrMsg}).replace(/^: /,'')}</div>`;
   }
 };
 
@@ -4669,20 +4928,40 @@ window.deleteAttendanceRecord = async (id, date) => {
   try { await deleteDocAudited('attendance', id); toast('تم الحذف بنجاح', 'success'); renderDaily(); }
   catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
+// الجزاءات (خصم يوم) المرتبطة بحالة يوم معيّنة: بالـ dailyMarkId، أو (حالات قديمة قبل الربط) جزاء يوم كامل بنفس سبب "خصم يوم" في نفس اليوم
+async function findDailyMarkPenalties(empId, dateStr, mark) {
+  if (!mark) return [];
+  const snap = await getDocs(query(collection(db,'penaltyRewards'), where('employeeId','==',empId), where('date','==',dateStr)));
+  const legacyReason = mark.note || 'خصم يوم — تسجيل حالة اليوم';
+  return snap.docs.filter(d => { const p = d.data(); if (p.type !== 'penalty') return false;
+    if (p.dailyMarkId) return p.dailyMarkId === mark.id;
+    return mark.status === 'deduct' && p.days === 1 && p.reason === legacyReason; });
+}
+
 window.deleteDailyMarkRecord = async (id, date) => {
-  let isLeave = false; try { const s = await getDoc(doc(db,'dailyMarks',id)); isLeave = s.exists() && s.data().status==='leave'; } catch(e) {}
+  let mark = null; try { const s = await getDoc(doc(db,'dailyMarks',id)); if (s.exists()) mark = { id, ...s.data() }; } catch(e) {}
+  const isLeave = !!mark && mark.status==='leave';
+  const pens = mark ? await findDailyMarkPenalties(mark.employeeId, mark.date, mark).catch(()=>[]) : [];
   const msg = isLeave
     ? 'هل أنت متأكد من حذف هذه الحالة؟ تنبيه: حذف الحالة لا يحذف طلب الإجازة ولا يرجّع الرصيد — لإلغاء الإجازة نهائيًا واسترجاع الرصيد احذف طلبها من صفحة الإجازات.'
+    : pens.length ? 'هل أنت متأكد من حذف هذه الحالة؟ سيُحذف معها الجزاء (خصم اليوم) المرتبط بها.'
     : 'هل أنت متأكد من حذف هذه الحالة المسجّلة؟';
   if (!(await confirmDialog(msg))) return;
   try {
-    await deleteDocAudited('dailyMarks', id); toast('تم الحذف بنجاح', 'success');
+    if (pens.length) {
+      if (!hasPerm('penalties_rewards_manage')) throw new Error('يلزم صلاحية "إدارة الجزاءات والمكافآت" لحذف حالة عليها خصم يوم');
+      await runTransaction(db, async (tx) => { tx.delete(doc(db,'dailyMarks',id)); pens.forEach(d => tx.delete(d.ref)); });
+      await logAudit('حذف سجل (حالة يوم)', mark.employeeId, null, { collection:'dailyMarks', id });
+      for (const d of pens) { const pd = d.data(); await logAudit('حذف جزاء', pd.employeeId, pd.employeeName, { days:pd.days, amount:pd.amount, reason:pd.reason, date:pd.date }); }
+    } else {
+      await deleteDocAudited('dailyMarks', id);
+    }
+    toast('تم الحذف بنجاح', 'success');
     if (_page==='dailymark') renderDailyMarkPage(); else renderDaily();
   }
   catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
-window.openDailyMark = (empId, date) => {
+window.openDailyMark = async (empId, date) => {
   const emp = _employees.find(x=>x.id===empId);
   document.getElementById('dm-emp-name').textContent = emp?.name || '';
   window._dmEmpId = empId; window._dmDate = date;
@@ -4691,43 +4970,49 @@ window.openDailyMark = (empId, date) => {
   sel.querySelector('option[value="deduct"]').style.display = hasPerm('penalties_rewards_manage') ? '' : 'none';
   sel.value = 'absent';
   document.getElementById('dm-note').value = '';
+  // لو اليوم عليه حالة مسجّلة، الشاشة تفتح على حالتها الحالية (قبل كده كانت بتفتح على "غياب" دايمًا فحفظ بدون انتباه كان بيحوّل الخصم لغياب)
+  try {
+    const ex = await getDocs(query(collection(db,'dailyMarks'), where('employeeId','==',empId), where('date','==',date)));
+    if (!ex.empty) {
+      const m = ex.docs[0].data();
+      const opt = sel.querySelector(`option[value="${m.status}"]`);
+      if (opt && opt.style.display !== 'none') sel.value = m.status;
+      document.getElementById('dm-note').value = m.note || '';
+    }
+  } catch(e) {}
   openM('mo-dailymark');
 };
-
 // إجازة من الرصيد عن طريق "تسجيل حالة اليوم" — كاسكيد: عارضة الأول، ولو خلصت اعتيادية، والجواز ما تتلمسش خالص.
 // بتخصم فعليًا ولحظيًا (نفس آلية اعتماد طلب إجازة رسمي)، وبتظهر بعدين في صفحة "الإجازات" عادي.
 async function applyLeaveFromBalanceCascade(empId, dateStr) {
-  const emp = _employees.find(x=>x.id===empId);
-  if (!emp) throw new Error('الموظف غير موجود');
-  const casualBal = leaveBalanceOf(emp,'casual');
-  const regularBal = leaveBalanceOf(emp,'regular');
-  if (casualBal<=0 && regularBal<=0) {
-    throw new Error('لقد انتهى رصيد العارضة والاعتيادية لهذا الموظف');
-  }
+  const period = periodForDate(dateStr);
   const EPS = 1e-9; // تسامح بسيط لأخطاء التقريب العشري (floating point) في جافاسكريبت
-  const portions = [];
-  let remaining = 1;
-  if (casualBal>0) { const take = Math.min(remaining, casualBal); portions.push({ type:'casual', amount:take }); remaining -= take; }
-  if (remaining>EPS && regularBal>0) { const take = Math.min(remaining, regularBal); portions.push({ type:'regular', amount:take }); remaining -= take; }
-  if (remaining>EPS) throw new Error('لقد انتهى رصيد العارضة والاعتيادية لهذا الموظف');
-
-  for (const p of portions) {
-    const field = LEAVE_TYPES[p.type].field;
-    const curBal = p.type==='casual' ? casualBal : regularBal;
-    await updateDoc(doc(db,'employees',empId), { [field]: curBal - p.amount });
-    await addDoc(collection(db,'leaveRequests'), {
-      employeeId: empId, employeeName: emp.name, leaveType: p.type,
-      dateFrom: dateStr, dateTo: dateStr, daysCount: p.amount, billableDates: [dateStr],
-      status: 'approved', managerApproved: true, hrApproved: true,
-      daysFromBalance: p.amount, daysUnpaid: 0, sixMonthOverride: false, sixMonthEligible: true,
-      source: 'dailyMark', createdBy: CU?.displayName||CU?.email||'admin', createdAt: Date.now(),
+  const res = await leaveTx({ empId, reqRef:null, periods:[period], compute: ({ emp }) => {
+    // ⚠️ دفعة 11: نفس شرط مدة الخدمة (6 شهور) بتاع طلب الإجازة العادي — قبل كده تسجيل حالة اليوم كان بيخصم من رصيد موظف مكملش المدة
+    const casualOk = hasSixMonthsService(emp, dateStr, 'casual'), regularOk = hasSixMonthsService(emp, dateStr, 'regular');
+    if (!casualOk && !regularOk) throw new Error('لا يمكن تسجيل إجازة من الرصيد — الموظف لم يكمل مدة الخدمة المطلوبة للإجازة. سجّلها كغياب أو خصم، أو اعتمد طلب إجازة بتجاوز الشرط من صفحة الإجازات');
+    const casualBal = casualOk ? leaveBalanceOf(emp,'casual') : 0, regularBal = regularOk ? leaveBalanceOf(emp,'regular') : 0;
+    if (casualBal<=0 && regularBal<=0) throw new Error('لقد انتهى رصيد العارضة والاعتيادية لهذا الموظف');
+    const portions = [];
+    let remaining = 1;
+    if (casualBal>0) { const take = r2(Math.min(remaining, casualBal)); portions.push({ type:'casual', amount:take }); remaining = r2(remaining - take); }
+    if (remaining>EPS && regularBal>0) { const take = r2(Math.min(remaining, regularBal)); portions.push({ type:'regular', amount:take }); remaining = r2(remaining - take); }
+    if (remaining>EPS) throw new Error('لقد انتهى رصيد العارضة والاعتيادية لهذا الموظف');
+    const balanceDelta = {}, add = {}, creates = [];
+    portions.forEach(pt => {
+      balanceDelta[pt.type] = -pt.amount; add[pt.type] = pt.amount;
+      creates.push({ col:'leaveRequests', data: {
+        employeeId: empId, employeeName: emp.name, leaveType: pt.type,
+        dateFrom: dateStr, dateTo: dateStr, daysCount: pt.amount, billableDates: [dateStr],
+        status: 'approved', managerApproved: true, hrApproved: true,
+        daysFromBalance: pt.amount, daysUnpaid: 0, sixMonthOverride: false, sixMonthEligible: true,
+        source: 'dailyMark', createdBy: CU?.displayName||CU?.email||'admin', createdAt: Date.now() } });
     });
-    await applySplitAcrossPeriods(empId, [dateStr], p.amount, 0, LEAVE_TYPES[p.type].label, dateStr, dateStr);
-    await logAudit('تسجيل إجازة من الرصيد (تسجيل حالة اليوم)', empId, emp.name, { leaveType:p.type, date:dateStr, days:p.amount });
-  }
-  return portions;
+    return { balanceDelta, sheetOps:[{ period, add, unpaid:0, note:null }], creates, meta:{ portions, name: emp.name } };
+  }});
+  for (const pt of res.meta.portions) await logAudit('تسجيل إجازة من الرصيد (تسجيل حالة اليوم)', empId, res.meta.name, { leaveType:pt.type, date:dateStr, days:pt.amount });
+  return res.meta.portions;
 }
-
 window.saveDailyMark = async () => {
   const status = document.getElementById('dm-status').value;
   const note = document.getElementById('dm-note').value.trim();
@@ -4744,28 +5029,44 @@ window.saveDailyMark = async () => {
       if (gAtt) gw.push('الموظف سجّل حضورًا فعليًا في هذا اليوم');
       if (!(await confirmWarnings('تنبيه قبل تسجيل '+(status==='deduct'?'خصم يوم':'غياب')+':', gw))) return;
     }
+    const markSnap = await getDocs(query(collection(db,'dailyMarks'), where('employeeId','==',empId), where('date','==',dateStr)));
+    const markDoc = markSnap.empty ? null : markSnap.docs[0];
+    const mark = markDoc ? { id: markDoc.id, ...markDoc.data() } : null;
+    const penDocs = await findDailyMarkPenalties(empId, dateStr, mark); // جزاء "خصم يوم" المرتبط بحالة اليوم دي (لو فيه)
+    if (status!=='deduct' && penDocs.length && !hasPerm('penalties_rewards_manage')) throw new Error('يلزم صلاحية "إدارة الجزاءات والمكافآت" لتغيير حالة يوم عليه خصم');
+    const markRef = markDoc ? markDoc.ref : doc(collection(db,'dailyMarks'));
+    const markData = { employeeId:empId, date:dateStr, status, note, markedBy: CU?.email||'admin', markedAt: Date.now() };
+    const removed = [];
     if (status==='leave') {
       if (!hasPerm('leaves_manage')) throw new Error('يلزم صلاحية "إدارة الإجازات" لتسجيل إجازة من الرصيد');
       await applyLeaveFromBalanceCascade(empId, dateStr);
-    } else if (status==='deduct') {
+    }
+    if (status==='deduct') {
       if (!hasPerm('penalties_rewards_manage')) throw new Error('يلزم صلاحية "إدارة الجزاءات والمكافآت" لتسجيل خصم يوم');
       const emp = _employees.find(x=>x.id===empId);
       if (!emp) throw new Error('الموظف غير موجود');
       const dailyRate = (getSalaryConfigForDate(emp, dateStr).salary||0)/30;
       const amount = Math.round(dailyRate*100)/100;
-      await addDoc(collection(db,'penaltyRewards'), {
-        employeeId: empId, employeeName: emp.name, type:'penalty', days:1, amount,
-        reason: note || 'خصم يوم — تسجيل حالة اليوم', date: dateStr,
-        createdBy: CU?.displayName||CU?.email||'admin', createdAt: Date.now(), seen: false,
+      const reason = note || 'خصم يوم — تسجيل حالة اليوم';
+      // حفظ "خصم يوم" مرتين على نفس اليوم = جزاء واحد بيتحدّث (مرتبط بالحالة بـ dailyMarkId)، مش جزاءين
+      await runTransaction(db, async (tx) => {
+        if (markDoc) await tx.get(markRef);
+        for (const d of penDocs) await tx.get(d.ref);
+        const penData = { employeeId: empId, employeeName: emp.name, type:'penalty', days:1, amount, reason, date: dateStr, dailyMarkId: markRef.id };
+        if (penDocs.length) { tx.update(penDocs[0].ref, penData); penDocs.slice(1).forEach(d => tx.delete(d.ref)); }
+        else tx.set(doc(collection(db,'penaltyRewards')), { ...penData, createdBy: CU?.displayName||CU?.email||'admin', createdAt: Date.now(), seen: false });
+        if (markDoc) tx.update(markRef, markData); else tx.set(markRef, markData);
       });
-      await logAudit('إضافة جزاء', empId, emp.name, { days:1, amount, reason: note||'خصم يوم — تسجيل حالة اليوم', date: dateStr });
-    }
-
-    const existing = await getDocs(query(collection(db,'dailyMarks'), where('employeeId','==',empId), where('date','==',dateStr)));
-    if (!existing.empty) {
-      await updateDoc(doc(db,'dailyMarks',existing.docs[0].id), { status, note, markedBy: CU?.email||'admin', markedAt: Date.now() });
+      await logAudit(penDocs.length ? 'تعديل جزاء' : 'إضافة جزاء', empId, emp.name, { days:1, amount, reason, date: dateStr });
     } else {
-      await addDoc(collection(db,'dailyMarks'), { employeeId:empId, date:dateStr, status, note, markedBy: CU?.email||'admin', markedAt: Date.now() });
+      // أي حالة تانية غير "خصم يوم": الجزاء المرتبط (لو فيه) بيتمسح، وإلا الموظف يتخصم عليه غياب + جزاء مع بعض
+      await runTransaction(db, async (tx) => {
+        if (markDoc) await tx.get(markRef);
+        for (const d of penDocs) await tx.get(d.ref);
+        penDocs.forEach(d => { removed.push(d.data()); tx.delete(d.ref); });
+        if (markDoc) tx.update(markRef, markData); else tx.set(markRef, markData);
+      });
+      for (const pd of removed) await logAudit('حذف جزاء', pd.employeeId, pd.employeeName, { days:pd.days, amount:pd.amount, reason:pd.reason, date:pd.date, why:'تغيير حالة اليوم' });
     }
     if (status!=='leave' && status!=='deduct') await logAudit('تسجيل حالة يوم (غياب)', empId, _employees.find(x=>x.id===empId)?.name||null, { date:dateStr, status, note });
     toast('تم حفظ البيانات بنجاح', 'success');
@@ -4987,20 +5288,26 @@ window.renderOvertime = renderOvertime;
 
 window.approveOvertime = async (id) => {
   try {
-    await updateDoc(doc(db,'attendance',id), { overtimeApproved:true, approvedBy: CU?.email||'admin', approvedAt: Date.now() });
-    toast('تمت الموافقة بنجاح', 'success');
+    const ref = doc(db,'attendance',id);
+    const snap = await getDoc(ref); const v = snap.exists() ? snap.data() : null;
+    if (v && v.overtimeApproved) { toast('تمت الموافقة على هذا الوقت الإضافي من قبل', 'error'); renderOvertime(); return; }
+    await updateDoc(ref, { overtimeApproved:true, overtimeRejected:false, approvedBy: CU?.email||'admin', approvedAt: Date.now() }); // الموافقة والرفض مش بيتجمعوا على نفس السجل
+    if (v) await logAudit('اعتماد وقت إضافي', v.employeeId, v.employeeName||null, { date:v.date, minutes:v.pendingOvertimeMinutes||0 });
+    toast('تمت الموافقة بنجاح — لتحميله في الكشف الشهري استخدم زر "تحميل" في خانة الإضافي', 'success');
     renderOvertime();
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
 window.rejectOvertime = async (id) => {
   if (!(await confirmDialog('هل أنت متأكد من رفض طلب الوقت الإضافي هذا؟'))) return;
   try {
-    await updateDoc(doc(db,'attendance',id), { overtimeRejected:true, rejectedBy: CU?.email||'admin', rejectedAt: Date.now() });
+    const ref = doc(db,'attendance',id);
+    const snap = await getDoc(ref); const v = snap.exists() ? snap.data() : null;
+    await updateDoc(ref, { overtimeRejected:true, overtimeApproved:false, rejectedBy: CU?.email||'admin', rejectedAt: Date.now() });
+    if (v) await logAudit('رفض وقت إضافي', v.employeeId, v.employeeName||null, { date:v.date, minutes:v.pendingOvertimeMinutes||0 });
     toast('تم تسجيل الرفض بنجاح', 'success');
     renderOvertime();
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
 // ══════════════════════════════════════════════
 // MONTHLY SHEET (دورة 26 → 25)
 // ══════════════════════════════════════════════
@@ -5069,15 +5376,17 @@ async function renderMonthly() {
       <td>
         <input class="fc" style="width:80px;padding:6px" type="number" min="0" step="any" id="ms-ot-${e.id}" value="${decimalHoursToClockStr(s.overtimeHours ?? 0)}" oninput="const r=parseClockOvertimeInput(this.value); const hint=document.getElementById('ms-ot-hint-${e.id}'); if(!r.valid){hint.textContent='⚠️ '+r.error; hint.style.color='var(--warn-600)'; this.style.borderColor='var(--warn-600)';} else {hint.textContent=overtimeDurationLabel(r.decimalHours*60); hint.style.color='var(--slate-500)'; this.style.borderColor='';}">
         <div id="ms-ot-hint-${e.id}" style="font-size:10px;color:var(--slate-500);margin-top:2px">${overtimeDurationLabel((s.overtimeHours ?? 0)*60)}</div>
+        <div id="ms-ot-avail-${e.id}" style="font-size:10px;margin-top:2px"></div>
       </td>
       <td><input class="fc" style="width:70px;padding:6px" type="number" min="0" id="ms-extra-${e.id}" value="${s.extraDays ?? 0}"></td>
       <td>
         <input class="fc" style="width:70px;padding:6px" type="number" min="0" id="ms-leave-${e.id}" value="${s.leaveFromBalance ?? 0}">
-        <select class="fc" style="width:76px;padding:4px;margin-top:4px;font-size:10.5px" id="ms-leave-type-${e.id}" title="نوع الإجازة — هيتحدد بيه رصيد أي نوع هيتعدّل">
+        <select class="fc" style="width:76px;padding:4px;margin-top:4px;font-size:10.5px" id="ms-leave-type-${e.id}"${(s.leaveBalanceByType && activeLeaveTypes(s.leaveBalanceByType).length>1) ? ' disabled' : ''} title="نوع الإجازة — هيتحدد بيه رصيد أي نوع هيتعدّل">
           <option value="regular"${(s.leaveFromBalanceType||'regular')==='regular'?' selected':''}>اعتيادية</option>
           <option value="casual"${s.leaveFromBalanceType==='casual'?' selected':''}>عارضة</option>
           <option value="marriage"${s.leaveFromBalanceType==='marriage'?' selected':''}>جواز</option>
         </select>
+        ${(s.leaveBalanceByType && activeLeaveTypes(s.leaveBalanceByType).length>1) ? `<div style="font-size:10px;color:var(--warn-600);margin-top:2px">منها: ${activeLeaveTypes(s.leaveBalanceByType).map(k=>LEAVE_TYPES[k].label.replace('إجازة ','')+' '+s.leaveBalanceByType[k]).join(' + ')}</div>` : ''}
       </td>
       <td><input class="fc" style="width:70px;padding:6px" type="number" min="0" step="0.5" id="ms-sick-${e.id}" value="${s.sickLeave ?? 0}"></td>
       <td><input class="fc" style="width:70px;padding:6px" type="number" min="0" step="0.5" id="ms-leaveunpaid-${e.id}" value="${s.leaveUnpaid ?? 0}"></td>
@@ -5099,28 +5408,56 @@ async function renderMonthly() {
       </td>
     </tr>`;
   }).join('');
+  // ⚠️ دفعة 11 (M7): لو فيه وقت إضافي معتمد في الحضور وغير مطابق للمكتوب في الكشف، بنظهر تنبيه وزرار "تحميل" (مش كتابة تلقائية فوق اللي الأدمن كاتبه)
+  try { await fillApprovedOvertimeHints(period, activeEmps); } catch(e) {}
 }
 window.renderMonthly = renderMonthly;
+async function fillApprovedOvertimeHints(period, emps) {
+  const { startDate, endDate } = cycleRangeForPeriod(period);
+  const snap = await getDocs(query(collection(db,'attendance'), where('type','==','checkout'), where('date','>=',startDate), where('date','<=',endDate)));
+  const mins = {};
+  snap.docs.forEach(d => { const v = d.data(); if (v.overtimeApproved && !v.overtimeRejected && v.pendingOvertimeMinutes) mins[v.employeeId] = (mins[v.employeeId]||0) + v.pendingOvertimeMinutes; });
+  emps.forEach(e => {
+    const box = document.getElementById(`ms-ot-avail-${e.id}`); if (!box) return;
+    const m = Math.round(mins[e.id]||0);
+    const cur = parseClockOvertimeInput(document.getElementById(`ms-ot-${e.id}`)?.value || '0');
+    const curMin = cur.valid ? Math.round(cur.decimalHours*60) : 0;
+    box.innerHTML = (m > 0 && curMin !== m)
+      ? `<span style="color:var(--warn-600)">معتمد في الحضور: ${overtimeDurationLabel(m)} — <a href="#" style="text-decoration:underline" onclick="loadApprovedOvertime('${e.id}', ${m}); return false;">تحميل</a></span>` : '';
+  });
+}
+window.loadApprovedOvertime = (empId, minutes) => {
+  const el = document.getElementById(`ms-ot-${empId}`); if (!el) return;
+  el.value = decimalHoursToClockStr(minutes/60);
+  el.dispatchEvent(new Event('input', { bubbles:true })); // نفس مسار الكتابة اليدوية: التلميح + علامة "غير محفوظ"
+  const box = document.getElementById(`ms-ot-avail-${empId}`); if (box) box.innerHTML = '';
+};
 
 window.deleteMonthlyRow = async (docId) => {
   if (!(await confirmDialog('هل أنت متأكد من حذف بيانات الكشف الشهري لهذا الموظف عن هذا الشهر؟'))) return;
   try {
-    // لو الصف ده كان فيه إجازة من الرصيد متزامنة فعليًا مع رصيد الموظف (leaveFromBalanceType موجودة)،
-    // لازم نرجّع القيمة دي لرصيده قبل ما نمسح السجل، وإلا هتضيع من غير رجوع.
-    const snap = await getDoc(doc(db,'monthlySheets',docId));
-    const s = snap.exists() ? snap.data() : null;
-    if (s && s.leaveFromBalanceType && s.leaveFromBalance) {
-      const emp = _employees.find(e=>e.id===s.employeeId);
-      if (emp) {
-        const field = LEAVE_TYPES[s.leaveFromBalanceType]?.field;
-        if (field) await updateDoc(doc(db,'employees',s.employeeId), { [field]: leaveBalanceOf(emp, s.leaveFromBalanceType) + s.leaveFromBalance });
-      }
-    }
-    await deleteDocAudited('monthlySheets',docId);
+    // نفس السلوك القديم: لو الصف فيه إجازة من الرصيد متزامنة فعليًا مع رصيد الموظف، بترجع لرصيده قبل ما نمسح السجل
+    // (دلوقتي من الدفتر leaveBalanceByType، حتى لو الإجازة جاية من طلب معتمد). كشف قديم من غير أي علامة مزامنة: مفيش رجوع، زي ما كان.
+    const ref = doc(db,'monthlySheets',docId);
+    let s0 = null;
+    await runTransaction(db, async (tx) => {
+      const sSnap = await tx.get(ref);
+      if (!sSnap.exists()) return;
+      const sd = sSnap.data(); s0 = sd;
+      const byType = sd.leaveBalanceByType ? normByType(sd.leaveBalanceByType)
+        : (sd.leaveFromBalanceType != null && sd.leaveFromBalance ? { ...emptyByType(), [LEAVE_TYPES[sd.leaveFromBalanceType] ? sd.leaveFromBalanceType : 'regular']: r2(sd.leaveFromBalance) } : emptyByType());
+      const empRef = doc(db,'employees',sd.employeeId);
+      const eSnap = await tx.get(empRef);
+      const patch = {};
+      if (eSnap.exists()) LEAVE_TYPE_KEYS.forEach(t => { if (byType[t] > 0) patch[LEAVE_TYPES[t].field] = r2(leaveBalanceOf(eSnap.data(),t) + byType[t]); });
+      if (Object.keys(patch).length) tx.update(empRef, patch);
+      tx.delete(ref);
+    });
+    if (!s0) { toast('البيانات غير موجودة (ربما تم حذفها بالفعل)', 'error'); return; }
+    await logAudit('حذف سجل (كشف شهري)', s0.employeeId, null, { collection:'monthlySheets', id:docId, period:s0.period });
     toast('تم الحذف بنجاح', 'success'); renderMonthly();
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
 // دالة الحفظ الأساسية — مستخدمة من saveMonthlyRow (صف واحد) وsaveAllMonthlyRows (حفظ جماعي).
 // options.silent=true: بدل ما تفتح نافذة تأكيد لو الرصيد هيبقى سالب، بترجع { skipped:true } من غير ما تحفظ حاجة.
 async function commitMonthlySave(empId, period, options={}) {
@@ -5130,74 +5467,52 @@ async function commitMonthlySave(empId, period, options={}) {
 
   const newLeave = parseFloat(document.getElementById(`ms-leave-${empId}`).value)||0;
   const newLeaveType = document.getElementById(`ms-leave-type-${empId}`)?.value || 'regular';
-  const data = {
-    employeeId: empId, period,
+  const fields = {
     overtimeHours: otParsed.decimalHours,
     extraDays: parseFloat(document.getElementById(`ms-extra-${empId}`).value)||0,
-    leaveFromBalance: newLeave,
-    leaveFromBalanceType: newLeaveType,
     sickLeave: parseFloat(document.getElementById(`ms-sick-${empId}`).value)||0,
     leaveUnpaid: parseFloat(document.getElementById(`ms-leaveunpaid-${empId}`).value)||0,
     absence: parseFloat(document.getElementById(`ms-absence-${empId}`).value)||0,
     personalPermission: parseFloat(document.getElementById(`ms-permission-${empId}`).value)||0,
     penaltyDays: parseFloat(document.getElementById(`ms-penalty-${empId}`).value)||0,
     rewardDays: parseFloat(document.getElementById(`ms-reward-${empId}`).value)||0,
-    notes: document.getElementById(`ms-notes-${empId}`).value.trim(),
-    updatedAt: Date.now()
+    notes: document.getElementById(`ms-notes-${empId}`).value.trim()
   };
   try {
-    const existingSnap = await getDocs(query(collection(db,'monthlySheets'), where('employeeId','==',empId), where('period','==',period)));
-    const existing = existingSnap.empty ? null : existingSnap.docs[0].data();
-    // hadSynced = الصف ده اتحفظ قبل كده بالنظام الجديد (يعني قيمته القديمة كانت فعلاً متطبّقة على رصيد الموظف)
-    const hadSynced = !!existing && existing.leaveFromBalanceType != null;
-    const oldLeave = existing?.leaveFromBalance || 0;
-    const oldType = existing?.leaveFromBalanceType || null;
-
-    // حساب تعديل رصيد الإجازة الناتج عن هذا الحفظ (بالفرق مش بالقيمة الكاملة، إلا لو أول مرة تتزامن)
-    const emp = _employees.find(x=>x.id===empId);
-    const empUpdates = {};
-    if (emp) {
-      if (hadSynced && oldType === newLeaveType) {
-        const delta = newLeave - oldLeave; // موجب = خصم إضافي من الرصيد، سالب = رجوع للرصيد
-        if (delta !== 0) {
-          const field = LEAVE_TYPES[newLeaveType].field;
-          empUpdates[field] = leaveBalanceOf(emp, newLeaveType) - delta;
-        }
-      } else if (hadSynced && oldType !== newLeaveType) {
-        // النوع اتغيّر: رجّع القيمة القديمة كاملة لنوعها القديم، واخصم القيمة الجديدة كاملة من نوعها الجديد
-        const oldField = LEAVE_TYPES[oldType].field;
-        const newField = LEAVE_TYPES[newLeaveType].field;
-        empUpdates[oldField] = leaveBalanceOf(emp, oldType) + oldLeave;
-        empUpdates[newField] = leaveBalanceOf(emp, newLeaveType) - newLeave;
-      } else if (!hadSynced && newLeave !== 0) {
-        // أول تزامن للصف ده — القيمة القديمة (لو موجودة) مكانتش متطبّقة على أي رصيد، فنطبّق القيمة الحالية كاملة
-        const field = LEAVE_TYPES[newLeaveType].field;
-        empUpdates[field] = leaveBalanceOf(emp, newLeaveType) - newLeave;
-      }
-    }
-
-    const wouldGoNegative = Object.values(empUpdates).some(v => v < 0);
-    if (wouldGoNegative) {
-      if (options.silent) return { success:false, reason:'negative_balance', message:'سيصبح رصيد الإجازة سالبًا' };
-      if (!(await confirmDialog('سيؤدي هذا التعديل إلى جعل رصيد إجازة الموظف سالبًا. هل ترغب في المتابعة؟'))) return { success:false, reason:'cancelled' };
-    }
-
-    const existingDocId = existingSnap.empty ? null : existingSnap.docs[0].id;
-    if (existingDocId) await updateDoc(doc(db,'monthlySheets',existingDocId), data);
-    else await addDoc(collection(db,'monthlySheets'), { ...data, createdAt:Date.now() });
-
-    if (Object.keys(empUpdates).length) await updateDoc(doc(db,'employees',empId), empUpdates);
-
+    const res = await saveMonthlySheetLeaveAware(empId, period, fields, newLeave, newLeaveType, options);
+    if (!res.success) return res;
     // نسجّل في التدقيق بس الحقول اللي فعلاً اتغيّرت عن القيمة القديمة (مش الصف كله)
+    const existing = res.before;
+    const data = { ...fields, leaveFromBalance: newLeave };
     const trackedFields = ['overtimeHours','extraDays','leaveFromBalance','sickLeave','leaveUnpaid','absence','personalPermission','penaltyDays','rewardDays'];
     const changed = {};
     trackedFields.forEach(f => { if ((existing?.[f]||0) !== (data[f]||0)) changed[f] = { before: existing?.[f]||0, after: data[f]||0 }; });
-    if (Object.keys(changed).length) await logAudit('تعديل كشف شهري', empId, emp?.name, { period, changed });
-
+    if (Object.keys(changed).length) await logAudit('تعديل كشف شهري', empId, res.empName, { period, changed });
     return { success:true };
   } catch(e) { return { success:false, reason:'error', message: formatFirestoreError('حدث خطأ', e) }; }
 }
-
+// حفظ كشف شهر لموظف: كل حقول الكشف + إجازة الرصيد (إجمالي ونوع) عن طريق الدفتر الموحّد في معاملة واحدة.
+// بتتستخدم من حفظ الصف، وحفظ الكل، واستيراد Excel (نفس القواعد بالظبط)
+async function saveMonthlySheetLeaveAware(empId, period, fields, newLeave, newLeaveType, options={}) {
+  const attempt = (allowNegative) => leaveTx({ empId, reqRef:null, periods:[period], compute: ({ emp, sheets }) => {
+    const sh = sheets[period];
+    const S = newLeaveType || dominantLeaveType(sh.byType, 'regular');
+    const pl = planLeaveSave(sh.byType, newLeave, S);
+    const balanceDelta = {}; Object.entries(pl.add).forEach(([t,a]) => { balanceDelta[t] = -a; });
+    return { balanceDelta, allowNegative,
+      sheetOps:[{ period, add: pl.add, extra: { ...fields, leaveFromBalanceType: LEAVE_TYPES[S] ? S : 'regular' }, leaveTotal: Math.max(0, r2(newLeave)) }],
+      meta:{ before: sh.data, empName: emp.name } };
+  }});
+  let res;
+  try { res = await attempt(false); }
+  catch(e) {
+    if (!(e instanceof NegativeLeaveBalanceError)) throw e;
+    if (options.silent) return { success:false, reason:'negative_balance', message:'سيصبح رصيد الإجازة سالبًا' };
+    if (!(await confirmDialog('سيؤدي هذا التعديل إلى جعل رصيد إجازة الموظف سالبًا. هل ترغب في المتابعة؟'))) return { success:false, reason:'cancelled' };
+    res = await attempt(true);
+  }
+  return { success:true, before: res.meta.before, empName: res.meta.empName };
+}
 window.saveMonthlyRow = async (empId) => {
   const period = document.getElementById('monthly-period').value;
   const result = await commitMonthlySave(empId, period, { silent:false });
@@ -5243,40 +5558,45 @@ window.autoFillMonthly = async () => {
       getDocs(query(collection(db,'dailyMarks'), where('date','>=',startDate), where('date','<=',endDate))),
       getDocs(query(collection(db,'attendance'), where('type','==','checkout'), where('date','>=',startDate), where('date','<=',endDate)))
     ]);
-    const absenceCount = {}, leaveCount = {}, otHours = {};
+    const absenceCount = {}, otHours = {};
     markSnap.docs.forEach(d=>{
       const v = d.data();
       if (v.status==='absent') absenceCount[v.employeeId] = (absenceCount[v.employeeId]||0)+1; // عدد أيام الغياب الحقيقي — المضاعفة (×2) بتحصل وقت حساب الخصم بس، مش هنا
-      if (v.status==='leave') leaveCount[v.employeeId] = (leaveCount[v.employeeId]||0)+1;
     });
     coSnap.docs.forEach(d=>{
       const v = d.data();
-      if (v.overtimeApproved && v.pendingOvertimeMinutes) otHours[v.employeeId] = (otHours[v.employeeId]||0) + v.pendingOvertimeMinutes/60;
+      if (v.overtimeApproved && !v.overtimeRejected && v.pendingOvertimeMinutes) otHours[v.employeeId] = (otHours[v.employeeId]||0) + v.pendingOvertimeMinutes/60;
     });
     const targets = _employees.filter(e=>employeeInPeriod(e,period));
-    const wouldOverwrite = targets.some(e=>{
-      const leaveEl = document.getElementById(`ms-leave-${e.id}`);
-      return leaveEl && parseFloat(leaveEl.value||0) > 0 && (leaveCount[e.id]||0) !== parseFloat(leaveEl.value||0);
+    // ⚠️ دفعة 11: التحميل التلقائي كان بيكتب فوق الغياب والإضافي المكتوبين يدويًا بدون تنبيه (والتحذير كان للإجازة بس). الإجازة نفسها
+    // شالناها من هنا: بتتسجّل تلقائيًا في الكشف من طلبات الإجازة وتسجيل الحالة (الدفتر الموحّد)، وتحميلها من عدد الحالات كان ممكن يغلّط الرصيد.
+    const overwritten = [];
+    targets.forEach(e=>{
+      const absEl = document.getElementById(`ms-absence-${e.id}`), otEl = document.getElementById(`ms-ot-${e.id}`);
+      const curAbs = absEl ? (parseFloat(absEl.value)||0) : 0;
+      const curOt = otEl ? parseClockOvertimeInput(otEl.value||'0') : { valid:true, decimalHours:0 };
+      const diffs = [];
+      if (curAbs > 0 && curAbs !== (absenceCount[e.id]||0)) diffs.push('الغياب');
+      if (curOt.valid && curOt.decimalHours > 0 && Math.round(curOt.decimalHours*60) !== Math.round((otHours[e.id]||0)*60)) diffs.push('الإضافي');
+      if (diffs.length) overwritten.push(`${e.name} (${diffs.join(' + ')})`);
     });
-    if (wouldOverwrite && !(await confirmDialog('بعض الموظفين لديهم رقم إجازة مسجَّل بالفعل (قد يكون ناتجًا عن طلب إجازة معتمد). سيؤدي التحميل التلقائي إلى استبداله برقم "تسجيل حالة اليوم". هل ترغب في المتابعة؟'))) {
+    if (overwritten.length && !(await confirmDialog(`التحميل التلقائي سيستبدل أرقامًا مكتوبة بالفعل لـ ${overwritten.length} موظف: ${overwritten.slice(0,8).join('، ')}${overwritten.length>8?' …':''}. هل ترغب في المتابعة؟`))) {
       return;
     }
     targets.forEach(e=>{
-      const leaveEl = document.getElementById(`ms-leave-${e.id}`);
       const absEl = document.getElementById(`ms-absence-${e.id}`);
       const otEl = document.getElementById(`ms-ot-${e.id}`);
-      if (leaveEl) leaveEl.value = leaveCount[e.id]||0;
       if (absEl) absEl.value = absenceCount[e.id]||0;
       if (otEl) {
         otEl.value = decimalHoursToClockStr(otHours[e.id]||0);
         const hint = document.getElementById(`ms-ot-hint-${e.id}`);
         if (hint) hint.textContent = overtimeDurationLabel((otHours[e.id]||0)*60);
+        const avail = document.getElementById(`ms-ot-avail-${e.id}`); if (avail) avail.innerHTML = '';
       }
     });
-    toast('تم تحميل البيانات من السجلات — يُرجى مراجعتها وحفظ كل صف على حدة', 'success');
+    toast('تم تحميل الغياب والإضافي من السجلات (الإجازة بتتسجّل تلقائيًا من الطلبات) — يُرجى مراجعتها وحفظ كل صف على حدة', 'success');
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
 // ══════════════════════════════════════════════
 // تصدير/استيراد الكشف الشهري من وإلى Excel
 // ══════════════════════════════════════════════
@@ -5426,16 +5746,21 @@ window.importMonthlyFromExcel = async (event) => {
     const buf = await file.arrayBuffer();
     const wb = XLSX.read(buf, { type:'array' });
 
-    // ⚠️ إصلاح (دفعة 7): التصدير بقى بيقسّم البيانات على أكتر من شيت (شيت شامل + شيت لكل قسم) —
-    // كان الاستيراد بيقرا الشيت الأول بس (wb.SheetNames[0]) ويتجاهل الباقي تمامًا من غير أي تحذير،
-    // يعني رفع الملف بعد التعديل كان هيضيع بيانات كل الأقسام إلا الأول بصمت. دلوقتي بنمر على كل
-    // الشيتات مع بعض ونجمّعها. لو نفس الموظف ظهر في أكتر من شيت (زي الشيت الشامل + شيت قسمه)، آخر
-    // شيت هو اللي بيغلب — وترتيب التصدير عندنا بيحط الشيتات المتخصصة بالقسم بعد الشيت الشامل، يعني
-    // لو عدّلت في شيت قسم معيّن بس، تعديلك هو اللي هياخد الأولوية.
+    // ⚠️ إصلاح (دفعة 7): الاستيراد بيمر على كل الشيتات (شيت شامل + شيت لكل قسم) مش الأول بس.
+    // ⚠️ إصلاح (دفعة 11): القاعدة القديمة كانت "آخر شيت يغلب" — فتعديل في الشيت الشامل لوحده كان بيتمسح بصمت بقيمة
+    // شيت القسم القديمة، وتعديلين مختلفين لنفس الخانة ما كانش بيتنبّه عليهم. دلوقتي بنقرا الأرقام الحالية الأول،
+    // والخانة اللي اتغيّرت عن قاعدة البيانات هي اللي بتتعتمد. لو شيتين غيّروا نفس الخانة بقيمتين مختلفتين = "تعارض"
+    // بيظهر في المعاينة والمستخدم هو اللي يختار (الافتراضي: إبقاء القيمة الحالية).
+    let existingSheets = {};
+    try {
+      const snap = await getDocs(query(collection(db,'monthlySheets'), where('period','==',period)));
+      snap.docs.forEach(d=>{ existingSheets[d.data().employeeId] = { id:d.id, ...d.data() }; });
+    } catch(e) { toast(formatFirestoreError('خطأ في قراءة البيانات الحالية', e), 'error'); return; }
     const empByCode = {}; _employees.forEach(e=>{ if (e.code) empByCode[e.code]=e; });
     const empByName = {}; _employees.forEach(e=>{ empByName[e.name] = (e.name in empByName) ? null : e; });
-    const finalRowByEmpId = new Map();
+    const candByEmp = new Map(); // empId -> { emp, fields: { key: [ {sheet, value} ] } }
     const unmatchedSet = new Set(), ambiguousSet = new Set();
+    const invalidCells = []; // خلايا نص أو سالبة في عمود رقمي: بتتجاهل وبتتعرض في المعاينة (قبل كده كانت بتتحول 0 بصمت)
     let anySheetHadValidColumns = false;
 
     for (const sheetName of wb.SheetNames) {
@@ -5468,10 +5793,15 @@ window.importMonthlyFromExcel = async (event) => {
         const values = {};
         presentFields.forEach(([key,label])=>{
           const raw = row[idx[label]];
-          values[key] = key==='notes' ? String(raw||'').trim() : (raw===''||raw==null ? 0 : (parseFloat(raw)||0));
+          if (key==='notes') { values[key] = String(raw||'').trim(); return; }
+          if (raw===''||raw==null) { values[key] = 0; return; }
+          const n = typeof raw==='number' ? raw : Number(String(raw).trim().replace(',','.'));
+          if (!Number.isFinite(n) || n < 0) { invalidCells.push({ sheet:sheetName, row:r+1, name:emp.name, label, raw:String(raw) }); return; }
+          values[key] = n;
         });
-        const prevEntry = finalRowByEmpId.get(emp.id);
-        finalRowByEmpId.set(emp.id, { emp, values: { ...(prevEntry?.values||{}), ...values } });
+        let entry = candByEmp.get(emp.id);
+        if (!entry) { entry = { emp, fields:{} }; candByEmp.set(emp.id, entry); }
+        presentFields.forEach(([key]) => { if (!(key in values)) return; (entry.fields[key] ||= []).push({ sheet: `${sheetName} (صف ${r+1})`, value: values[key] }); });
       }
     }
 
@@ -5480,32 +5810,35 @@ window.importMonthlyFromExcel = async (event) => {
       return;
     }
 
-    let existingSheets = {};
-    try {
-      const snap = await getDocs(query(collection(db,'monthlySheets'), where('period','==',period)));
-      snap.docs.forEach(d=>{ existingSheets[d.data().employeeId] = { id:d.id, ...d.data() }; });
-    } catch(e) { toast(formatFirestoreError('خطأ في قراءة البيانات الحالية', e), 'error'); return; }
-
-    const changes = [];
-    for (const { emp, values } of finalRowByEmpId.values()) {
+    const changes = [], conflicts = [];
+    for (const { emp, fields } of candByEmp.values()) {
       const existing = existingSheets[emp.id] || {};
       const fieldChanges = [];
       MONTHLY_IMPORT_FIELDS.forEach(([key,label])=>{
-        if (!(key in values)) return;
-        const newVal = values[key];
+        const cands = fields[key];
+        if (!cands) return;
         const oldVal = key==='notes' ? (existing.notes||'') : (existing[key] ?? 0);
-        if (String(oldVal) !== String(newVal)) fieldChanges.push({ key, label, oldVal, newVal });
+        // القيم المختلفة عن الحالية فقط، كل قيمة مرة واحدة ومعاها الشيتات اللي جابتها
+        const diffs = [];
+        cands.forEach(c=>{
+          if (String(c.value) === String(oldVal)) return;
+          const hit = diffs.find(d=>String(d.value)===String(c.value));
+          if (hit) hit.sheets.push(c.sheet); else diffs.push({ value:c.value, sheets:[c.sheet] });
+        });
+        if (!diffs.length) return;
+        if (diffs.length === 1) fieldChanges.push({ key, label, oldVal, newVal: diffs[0].value });
+        else conflicts.push({ emp, existingId: existing.id||null, key, label, oldVal, options: diffs, choice: -1 });
       });
       if (fieldChanges.length) changes.push({ emp, existingId: existing.id||null, fields: fieldChanges });
     }
     const unmatched = [...unmatchedSet];
     const ambiguous = [...ambiguousSet];
 
-    if (!changes.length && !unmatched.length && !ambiguous.length) {
+    if (!changes.length && !conflicts.length && !unmatched.length && !ambiguous.length && !invalidCells.length) {
       toast('لا يوجد أي فرق بين الملف والبيانات الحالية لهذه الدورة', 'info');
       return;
     }
-    window._monthlyImportPending = { changes, period };
+    window._monthlyImportPending = { changes, conflicts, invalid: invalidCells, period };
     renderMonthlyImportPreview(unmatched, ambiguous, period);
     openM('mo-import-monthly');
   } catch(e) {
@@ -5514,13 +5847,32 @@ window.importMonthlyFromExcel = async (event) => {
 };
 
 function renderMonthlyImportPreview(unmatched, ambiguous, period) {
-  const { changes } = window._monthlyImportPending;
+  const { changes, conflicts = [], invalid = [] } = window._monthlyImportPending;
   const body = document.getElementById('import-monthly-body');
   let html = `<div style="font-size:13px;margin-bottom:10px">الدورة المستهدفة: <b>${esc(period)}</b> (نفس الفترة المحددة في الصفحة) — عدد الموظفين الذين طرأ عليهم تغيير: <b>${changes.length}</b></div>`;
   if (unmatched.length) html += `<div class="auth-err" style="margin-bottom:8px">تعذّر إيجاد ${unmatched.length} في النظام: ${esc(unmatched.join('، '))} — سيتم تجاهلهم.</div>`;
   if (ambiguous.length) html += `<div class="auth-err" style="margin-bottom:8px">أسماء متكررة في النظام (لا يمكن تحديد المقصود بالاسم فقط): ${esc(ambiguous.join('، '))} — سيتم تجاهلهم، يُرجى استخدام عمود "كود الموظف" في حال الحاجة لتعديلهم.</div>`;
+  if (invalid.length) {
+    html += `<div class="auth-err" style="margin-bottom:8px">تم تجاهل ${invalid.length} خلية قيمتها نص أو سالبة في عمود رقمي (لن تُحفظ): ${invalid.slice(0,12).map(c=>`${esc(c.name)} — ${esc(c.label)} = "${esc(c.raw)}" (ورقة ${esc(c.sheet)}، صف ${c.row})`).join('، ')}${invalid.length>12?' …':''}</div>`;
+  }
+  if (conflicts.length) {
+    html += `<div class="auth-err" style="margin-bottom:8px">تعارض: ${conflicts.length} خانة تم تعديلها بقيم مختلفة في أكثر من ورقة بالملف. لن يُحفظ أي تعديل فيها إلا بعد اختيارك للقيمة المطلوبة (الافتراضي: إبقاء القيمة الحالية).</div>`;
+    html += `<div style="max-height:260px;overflow-y:auto;margin-bottom:10px"><table class="tbl"><thead><tr><th>الموظف</th><th>الحقل</th><th>القيمة الحالية</th><th>اختيارك</th></tr></thead><tbody>`;
+    conflicts.forEach((cf,i)=>{
+      html += `<tr>
+        <td style="font-weight:700">${esc(cf.emp.name)}</td>
+        <td>${esc(cf.label)}</td>
+        <td>${esc(String(cf.oldVal))}</td>
+        <td><select class="fc" style="padding:6px" onchange="setMonthlyImportConflict(${i}, this.value)">
+          <option value="-1"${cf.choice===-1?' selected':''}>إبقاء القيمة الحالية (${esc(String(cf.oldVal))})</option>
+          ${cf.options.map((o,j)=>`<option value="${j}"${cf.choice===j?' selected':''}>${esc(String(o.value))} — من: ${esc(o.sheets.join('، '))}</option>`).join('')}
+        </select></td>
+      </tr>`;
+    });
+    html += `</tbody></table></div>`;
+  }
   if (!changes.length) {
-    html += `<div class="empty"><p>لا توجد تغييرات فعلية لحفظها</p></div>`;
+    if (!conflicts.length) html += `<div class="empty"><p>لا توجد تغييرات فعلية لحفظها</p></div>`;
   } else {
     html += `<div style="max-height:340px;overflow-y:auto"><table class="tbl"><thead><tr><th>الموظف</th><th>الحقل</th><th>القيمة الحالية</th><th>القيمة الجديدة</th></tr></thead><tbody>`;
     changes.forEach(c=>{
@@ -5536,30 +5888,72 @@ function renderMonthlyImportPreview(unmatched, ambiguous, period) {
     html += `</tbody></table></div>`;
   }
   body.innerHTML = html;
-  document.getElementById('import-monthly-confirm-btn').style.display = changes.length ? '' : 'none';
+  document.getElementById('import-monthly-confirm-btn').style.display = (changes.length || conflicts.length) ? '' : 'none';
 }
 window.renderMonthlyImportPreview = renderMonthlyImportPreview;
 
+// اختيار المستخدم لحل تعارض خانة بين ورقتين (-1 = إبقاء القيمة الحالية)
+window.setMonthlyImportConflict = (i, v) => {
+  const pending = window._monthlyImportPending;
+  if (pending && pending.conflicts && pending.conflicts[i]) pending.conflicts[i].choice = parseInt(v, 10);
+};
+
+// التغييرات النهائية للحفظ = التغييرات الواضحة + التعارضات اللي المستخدم اختار لها قيمة (غير "إبقاء الحالية")
+function buildMonthlyImportFinalChanges(pending) {
+  const map = new Map();
+  pending.changes.forEach(c => map.set(c.emp.id, { emp:c.emp, existingId:c.existingId, fields:[...c.fields] }));
+  (pending.conflicts || []).forEach(cf => {
+    if (cf.choice < 0 || !cf.options[cf.choice]) return;
+    let e = map.get(cf.emp.id);
+    if (!e) { e = { emp:cf.emp, existingId:cf.existingId, fields:[] }; map.set(cf.emp.id, e); }
+    e.fields.push({ key:cf.key, label:cf.label, oldVal:cf.oldVal, newVal:cf.options[cf.choice].value });
+  });
+  return [...map.values()];
+}
+window.buildMonthlyImportFinalChanges = buildMonthlyImportFinalChanges;
+
 window.confirmMonthlyImport = async () => {
   const pending = window._monthlyImportPending;
-  if (!pending || !pending.changes.length) { closeM('mo-import-monthly'); return; }
+  const finalChanges = pending ? buildMonthlyImportFinalChanges(pending) : [];
+  if (!pending || !finalChanges.length) {
+    if (pending && pending.conflicts && pending.conflicts.length) toast('لم تختر أي قيمة لحل التعارض ولا توجد تغييرات أخرى للحفظ', 'info');
+    closeM('mo-import-monthly'); return;
+  }
   const btn = document.getElementById('import-monthly-confirm-btn');
   btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جاري الحفظ...';
   let saved = false;
   try {
     // كتابة متوازية (Promise.all) بدل صف بعد التاني — بتقلل زمن حفظ الاستيراد بشكل ملموس مع أعداد كبيرة
-    await Promise.all(pending.changes.map(c => {
-      const patch = { updatedAt: Date.now() };
-      c.fields.forEach(f=>{ patch[f.key] = f.newVal; });
+    const skippedLeave = [];
+    await Promise.all(finalChanges.map(async c => {
+      const leaveF = c.fields.find(f=>f.key==='leaveFromBalance');
+      const others = {}; c.fields.forEach(f=>{ if (f.key!=='leaveFromBalance') others[f.key] = f.newVal; });
+      if (leaveF) {
+        // إجازة الرصيد بتمر على نفس الدفتر الموحّد (رصيد الموظف + الكشف + التدقيق) — مبقتش بتتجاوزه
+        const r = await saveMonthlySheetLeaveAware(c.emp.id, pending.period, others, leaveF.newVal, null, { silent:true });
+        if (r.success) {
+          const ch = {}; c.fields.forEach(f=>{ ch[f.key] = { before: f.oldVal, after: f.newVal }; });
+          await logAudit('تعديل كشف شهري (استيراد Excel)', c.emp.id, c.emp.name, { period: pending.period, changed: ch });
+          return;
+        }
+        if (r.reason !== 'negative_balance') throw new Error(r.message || 'تعذّر حفظ الإجازة');
+        skippedLeave.push(c.emp.name);
+      }
+      if (!Object.keys(others).length) return;
+      const patch = { ...others, updatedAt: Date.now() };
       if (c.existingId) {
-        return updateDoc(doc(db,'monthlySheets', c.existingId), patch);
+        await updateDoc(doc(db,'monthlySheets', c.existingId), patch);
       } else {
         const base = { employeeId:c.emp.id, period:pending.period, leaveFromBalance:0, leaveUnpaid:0, sickLeave:0, absence:0, personalPermission:0, penaltyDays:0, rewardDays:0, overtimeHours:0, extraDays:0, notes:'', createdAt:Date.now() };
-        return addDoc(collection(db,'monthlySheets'), { ...base, ...patch });
+        await addDoc(collection(db,'monthlySheets'), { ...base, ...patch });
       }
+      const ch = {}; c.fields.filter(f=>f.key!=='leaveFromBalance').forEach(f=>{ ch[f.key] = { before: f.oldVal, after: f.newVal }; });
+      await logAudit('تعديل كشف شهري (استيراد Excel)', c.emp.id, c.emp.name, { period: pending.period, changed: ch });
     }));
+    if (skippedLeave.length) toast(`لم تُطبَّق إجازة الرصيد لـ ${skippedLeave.length} موظف لأن رصيدهم لا يكفي: ${skippedLeave.join('، ')}`, 'error');
+
     saved = true;
-    toast(`تم تحديث بيانات ${pending.changes.length} موظف من الملف بنجاح`, 'success');
+    toast(`تم تحديث بيانات ${finalChanges.length} موظف من الملف بنجاح`, 'success');
     closeM('mo-import-monthly');
     window._monthlyImportPending = null;
   } catch(e) {
@@ -5594,7 +5988,10 @@ async function renderEvaluation() {
   try {
     const snap = await getDocs(query(collection(db,'evaluations'), where('period','==',period)));
     snap.docs.forEach(d=>{ evals[d.data().employeeId] = { id:d.id, ...d.data() }; });
-  } catch(e) {}
+  } catch(e) {
+    // ⚠️ دفعة 11: فشل القراءة كان بيتبلع والصفحة تفتح فاضية — فأي حفظ بعدها كان ممكن يمسح درجات موجودة. دلوقتي بنوقف ونعرض الخطأ
+    body.innerHTML = `<tr><td colspan="6"><div class="empty"><p>${formatFirestoreError('تعذّر تحميل التقييمات', e)}</p></div></td></tr>`; return;
+  }
 
   const dis = ' disabled style="background:var(--slate-100)"';
   body.innerHTML = activeEmps.map(e=>{
@@ -5643,29 +6040,42 @@ window.saveEvalRow = async (empId) => {
   }
   // كل خانة بمقياسها الصح (مدير من 30، شؤون من 30، مصنع من 40) وأرقام صحيحة بس (من غير كسور)
   const SCORE_MAX = { 'تقييم مدير القسم':30, 'تقييم الشؤون الإدارية':30, 'تقييم مدير المصنع':40 };
-  const scoreChecks = [['تقييم مدير القسم', mgr], ['تقييم الشؤون الإدارية', hr], ['تقييم مدير المصنع', factory]];
-  for (const [label, val] of scoreChecks) {
-    if (val==null) continue;
+  const scoreChecks = [['تقييم مدير القسم', mgr, canMgr], ['تقييم الشؤون الإدارية', hr, canHr], ['تقييم مدير المصنع', factory, canFactory]];
+  for (const [label, val, mine] of scoreChecks) {
+    if (!mine || val==null) continue;
     if (isNaN(val) || !Number.isInteger(val)) { toast(`"${label}" يجب أن يكون رقمًا صحيحًا بدون كسور`, 'error'); return; }
     if (val<0 || val>SCORE_MAX[label]) { toast(`"${label}" يجب أن يكون بين 0 و${SCORE_MAX[label]}`, 'error'); return; }
   }
-  const allPresent = mgr!=null && hr!=null && factory!=null;
-  // كل درجة مُدخلة أصلاً بمقياسها الصح، فالنسبة النهائية = مجموعها المباشر (من غير ضرب في نسبة)
-  const finalScore = allPresent ? Math.round((mgr + hr + factory)*100)/100 : null;
-  const data = { employeeId:empId, period, managerScore:mgr, hrScore:hr, factoryScore:factory, finalScore, updatedAt:Date.now() };
+  // ⚠️ دفعة 11: بنكتب بس الدرجة/الدرجات اللي المستخدم الحالي مسؤول عنها، والباقي بيتاخد من المستند الطازة جوّا المعاملة —
+  // قبل كده الدرجات التلاتة كانت بتتكتب من قيم الصفحة المفتوحة فممكن تمسح درجة مدير اتكتبت بعد ما الصفحة اتفتحت
+  const mine = {};
+  if (canMgr) mine.managerScore = mgr;
+  if (canHr) mine.hrScore = hr;
+  if (canFactory) mine.factoryScore = factory;
+  if (!Object.keys(mine).length) { toast('ليس لديك صلاحية إدخال أي درجة', 'error'); return; }
   try {
     const existing = await getDocs(query(collection(db,'evaluations'), where('employeeId','==',empId), where('period','==',period)));
-    if (!existing.empty) await updateDoc(doc(db,'evaluations',existing.docs[0].id), data);
-    else await addDoc(collection(db,'evaluations'), { ...data, createdAt:Date.now() });
-    document.getElementById(`ev-final-${empId}`).textContent = finalScore!=null ? finalScore+'%' : 'بانتظار باقي التقييمات';
-    if (allPresent) {
+    const ref = existing.empty ? doc(db,'evaluations', `${empId}_${period}`) : existing.docs[0].ref;
+    const merged = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const cur = snap.exists() ? snap.data() : {};
+      const m = { managerScore: cur.managerScore ?? null, hrScore: cur.hrScore ?? null, factoryScore: cur.factoryScore ?? null, ...mine };
+      const all = m.managerScore!=null && m.hrScore!=null && m.factoryScore!=null;
+      const finalScore = all ? Math.round((m.managerScore + m.hrScore + m.factoryScore)*100)/100 : null;
+      const data = { employeeId:empId, period, ...m, finalScore, updatedAt:Date.now() };
+      if (snap.exists()) tx.update(ref, data); else tx.set(ref, { ...data, createdAt:Date.now() });
+      return { ...m, finalScore, all };
+    });
+    document.getElementById(`ev-final-${empId}`).textContent = merged.finalScore!=null ? merged.finalScore+'%' : 'بانتظار باقي التقييمات';
+    // نحدّث باقي الخانات بالقيم الفعلية المحفوظة (ممكن حد تاني يكون كتب درجته بعد ما الصفحة اتفتحت)
+    [['mgr','managerScore'],['hr','hrScore'],['factory','factoryScore']].forEach(([k,f]) => { const el = document.getElementById(`ev-${k}-${empId}`); if (el) el.value = merged[f] ?? ''; });
+    if (merged.all) {
       const emp = _employees.find(e=>e.id===empId);
-      await logAudit('اكتمال تقييم شهري (يؤثر على الحافز)', empId, emp?.name, { period, managerScore:mgr, hrScore:hr, factoryScore:factory, finalScore });
+      await logAudit('اكتمال تقييم شهري (يؤثر على الحافز)', empId, emp?.name, { period, managerScore:merged.managerScore, hrScore:merged.hrScore, factoryScore:merged.factoryScore, finalScore:merged.finalScore });
     }
-    toast(allPresent ? 'تم حفظ الدرجة واحتساب النسبة النهائية بنجاح' : 'تم حفظ درجتك بنجاح — وستُحتسب النسبة النهائية بعد إدخال باقي المقيّمين لدرجاتهم', 'success');
+    toast(merged.all ? 'تم حفظ الدرجة واحتساب النسبة النهائية بنجاح' : 'تم حفظ درجتك بنجاح — وستُحتسب النسبة النهائية بعد إدخال باقي المقيّمين لدرجاتهم', 'success');
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
 // ══════════════════════════════════════════════
 // EMPLOYEE PROFILE (أدمن)
 // ══════════════════════════════════════════════
@@ -6069,20 +6479,6 @@ async function hasActivePersonalPermissionToday(dbRef, employeeId, date) {
   return snap.docs.map(d=>d.data()).some(r=>r.status==='auto'||r.status==='approved'||r.status==='pending');
 }
 
-async function bumpMonthlySheet(employeeId, period, deltas, noteAppend) {
-  const existing = await getDocs(query(collection(db,'monthlySheets'), where('employeeId','==',employeeId), where('period','==',period)));
-  if (!existing.empty) {
-    const ref = existing.docs[0].ref, cur = existing.docs[0].data();
-    const updates = { updatedAt: Date.now() };
-    for (const k in deltas) updates[k] = (cur[k]||0) + deltas[k];
-    if (noteAppend) updates.notes = (cur.notes ? cur.notes+' | ' : '') + noteAppend;
-    await updateDoc(ref, updates);
-  } else {
-    const data = { employeeId, period, leaveFromBalance:0, leaveUnpaid:0, sickLeave:0, absence:0, personalPermission:0, penaltyDays:0, rewardDays:0, overtimeHours:0, extraDays:0, notes: noteAppend||'', createdAt:Date.now(), updatedAt:Date.now() };
-    for (const k in deltas) data[k] = deltas[k];
-    await addDoc(collection(db,'monthlySheets'), data);
-  }
-}
 
 let _leavesShowAll = false; // افتراضيًا نحمّل نطاق محدود بس — المستخدم يقدر يطلب كل التاريخ بزرار في آخر الصفحة
 window.toggleLeavesShowAll = () => { _leavesShowAll = true; renderLeaves(); };
@@ -6377,10 +6773,19 @@ window.approvePersonalPermissionStage = async (id, stage, approved) => {
     const patch = stage==='manager'
       ? { managerApproved: approved, managerApprovedBy: CU.email, managerApprovedAt: Date.now() }
       : { hrApproved: approved, hrApprovedBy: CU.email, hrApprovedAt: Date.now() };
-    const rdoc = await getDoc(doc(db,'personalPermissionRequests',id));
-    const cur = { ...rdoc.data(), ...patch };
-    if (cur.managerApproved===true && cur.hrApproved===true) patch.status = 'approved';
-    await updateDoc(doc(db,'personalPermissionRequests',id), patch);
+    // ⚠️ دفعة 11: زرار "موافقة (أدمن/شؤون كاملة)" بينادي المرحلتين ورا بعض من غير await — كانوا بيقروا النسخة الأصلية الاتنين
+    // فالعلامتين بيتكتبوا true والحالة تفضل pending. دلوقتي كل مرحلة معاملة بتقرا الحالة الطازة، فالمرحلتين بيترتبوا صح، ومفيش اعتماد على طلب اتبتّ فيه.
+    const ref = doc(db,'personalPermissionRequests',id);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error('الطلب غير موجود');
+      const r = snap.data();
+      if (r.status !== 'pending') throw new Error(`تعذّر تنفيذ الإجراء — تم البتّ في هذا الطلب بالفعل (الحالة: ${r.status==='approved'?'معتمد':r.status==='rejected'?'مرفوض':r.status}).`);
+      const cur = { ...r, ...patch };
+      const upd = { ...patch };
+      if (cur.managerApproved===true && cur.hrApproved===true) upd.status = 'approved';
+      tx.update(ref, upd);
+    });
     toast('تم تسجيل الموافقة بنجاح', 'success');
     renderPersonalPermissionAdmin();
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
@@ -6388,7 +6793,13 @@ window.approvePersonalPermissionStage = async (id, stage, approved) => {
 window.rejectPersonalPermissionRequest = async (id) => {
   if (!(await confirmDialog('هل أنت متأكد من رفض طلب الإذن الشخصي هذا؟'))) return;
   try {
-    await updateDoc(doc(db,'personalPermissionRequests',id), { status:'rejected', rejectedBy: CU.email, rejectedAt: Date.now() });
+    const ref = doc(db,'personalPermissionRequests',id);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error('الطلب غير موجود');
+      if (snap.data().status !== 'pending') throw new Error('تعذّر الرفض — تم البتّ في هذا الطلب بالفعل.');
+      tx.update(ref, { status:'rejected', rejectedBy: CU.email, rejectedAt: Date.now() });
+    });
     toast('تم تسجيل الرفض بنجاح', 'success');
     renderPersonalPermissionAdmin();
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
@@ -6415,59 +6826,50 @@ window.resolveLeaveCut = async (id, decision) => {
   const labels = { full:'رجّع اليوم كامل', partial:'رجّع نسبيًا', none:'من غير استرجاع' };
   if (!(await confirmDialog(`هل أنت متأكد من "${labels[decision]}"؟`))) return;
   try {
-    const rdoc = await getDoc(doc(db,'personalPermissionRequests',id));
-    const r = rdoc.data();
-    if (decision !== 'none') {
-      const leaveDoc = await getDoc(doc(db,'leaveRequests', r.leaveRequestId));
-      if (leaveDoc.exists()) {
-        const lr = leaveDoc.data();
-        const field = (LEAVE_TYPES[lr.leaveType]||LEAVE_TYPES.regular).field;
-        const empDoc = await getDoc(doc(db,'employees', r.employeeId));
-        if (empDoc.exists()) {
-          const fraction = decision==='full' ? 1 : (r.suggestedRefundFraction||0);
-          const refundDays = Math.round((lr.daysFromBalance||0) * fraction * 100) / 100;
-          const curBalance = empDoc.data()[field] || 0;
-          await updateDoc(doc(db,'employees', r.employeeId), { [field]: curBalance + refundDays });
-        }
-      }
-    }
-    await updateDoc(doc(db,'personalPermissionRequests',id), { status:'resolved', refundDecision: decision, resolvedBy: CU.email, resolvedAt: Date.now() });
+    const ppRef = doc(db,'personalPermissionRequests',id);
+    const pre = await getDoc(ppRef);
+    if (!pre.exists()) throw new Error('الطلب غير موجود');
+    const r0 = pre.data();
+    if (r0.status !== 'pending_hr_decision') throw new Error('تم اتخاذ القرار في هذا الطلب بالفعل.');
+    const lrRef = r0.leaveRequestId ? doc(db,'leaveRequests', r0.leaveRequestId) : null;
+    const resolved = { status:'resolved', refundDecision: decision, resolvedBy: CU.email, resolvedAt: Date.now() };
+    await leaveTx({ empId: r0.employeeId, reqRef: ppRef, periods: [periodForDate(r0.date)], extraRefs: (decision!=='none' && lrRef) ? [lrRef] : [], compute: ({ req, extras }) => {
+      if (!req || req.status !== 'pending_hr_decision') throw new Error('تم اتخاذ القرار في هذا الطلب بالفعل.');
+      const lr = extras[0];
+      if (decision==='none' || !lr) return { reqPatch: resolved };
+      // الاسترجاع على اليوم اللي اتقطع بس (مش الطلب كله): نصيب اليوم ده من الرصيد × النسبة، ومرة واحدة لكل يوم
+      const idx = billableDatesOf(lr).indexOf(req.date);
+      const type = LEAVE_TYPES[lr.leaveType] ? lr.leaveType : 'regular';
+      const dayFrom = idx < 0 ? 0 : Math.min(1, Math.max(0, (lr.daysFromBalance||0) - idx));
+      const already = (lr.cutRefunds||[]).filter(c => c.date===req.date).reduce((a,c)=>a+c.days,0);
+      const fraction = decision==='full' ? 1 : (req.suggestedRefundFraction||0);
+      const refund = Math.max(0, r2(Math.max(0, dayFrom - already) * fraction));
+      if (!refund) return { reqPatch: resolved };
+      return {
+        balanceDelta: { [type]: refund },
+        sheetOps: [{ period: periodForDate(req.date), add: { [type]: -refund }, unpaid: 0, note: null }],
+        extraPatches: [{ ref: lrRef, patch: { cutRefunds: [...(lr.cutRefunds||[]), { date: req.date, days: refund }] } }],
+        reqPatch: resolved
+      };
+    }});
     toast('تم تسجيل القرار بنجاح', 'success');
     renderPersonalPermissionAdmin();
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
 window.deleteLeaveRequest = async (id) => {
   if (!(await confirmDialog('هل أنت متأكد من حذف طلب الإجازة هذا نهائيًا؟ لو كان الطلب معتمد، هيترجع رصيد الموظف ويتصحح الكشف الشهري تلقائيًا.'))) return;
   try {
     const rdoc = await getDoc(doc(db,'leaveRequests',id));
     if (!rdoc.exists()) { toast('الطلب غير موجود (ربما تم حذفه بالفعل)', 'error'); return; }
     const r = rdoc.data();
-    let restored = false;
-    if (r.status === 'approved' && ((r.daysFromBalance||0) > 0 || (r.daysUnpaid||0) > 0)) {
-      const emp = _employees.find(e=>e.id===r.employeeId);
-      if (emp && (r.daysFromBalance||0) > 0) {
-        const field = LEAVE_TYPES[r.leaveType||'regular'].field;
-        await updateDoc(doc(db,'employees',r.employeeId), { [field]: leaveBalanceOf(emp, r.leaveType||'regular') + r.daysFromBalance });
-      }
-      const billableDates = billableDatesOf(r);
-      const perPeriod = allocateLeaveDaysAcrossPeriods(billableDates, r.daysFromBalance||0);
-      for (const period in perPeriod) {
-        const { fromBalance, unpaid } = perPeriod[period];
-        await bumpMonthlySheet(r.employeeId, period, { leaveFromBalance: -fromBalance, leaveUnpaid: -unpaid },
-          `تصحيح تلقائي: حذف طلب إجازة (${LEAVE_TYPES[r.leaveType||'regular'].label}) من ${r.dateFrom} لـ${r.dateTo}`);
-      }
-      await logAudit('حذف طلب إجازة معتمد (استرجاع الرصيد)', r.employeeId, r.employeeName,
-        { leaveType:r.leaveType, daysFromBalance:r.daysFromBalance||0, daysUnpaid:r.daysUnpaid||0, dateFrom:r.dateFrom, dateTo:r.dateTo });
-      restored = true;
-    }
-    await deleteDoc(doc(db,'leaveRequests',id));
-    toast('تم الحذف بنجاح' + (restored ? ' — رجع الرصيد وتصحح الكشف الشهري' : ''), 'success');
+    const m = await revokeLeaveRequest(id, 'delete');
+    if (m.wasApproved) await logAudit('حذف طلب إجازة معتمد (استرجاع الرصيد)', r.employeeId, r.employeeName,
+      { leaveType:r.leaveType, daysFromBalance:r.daysFromBalance||0, daysUnpaid:r.daysUnpaid||0, dateFrom:r.dateFrom, dateTo:r.dateTo });
+    toast('تم الحذف بنجاح' + (m.wasApproved ? ' — رجع الرصيد وتصحح الكشف الشهري' : ''), 'success');
     renderLeaves();
   }
   catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
 window.openLeaveModal = () => {
   let emps = _employees.filter(e=>e.status!=='resigned');
   if (CU.role!=='admin' && CU.departmentId) emps = emps.filter(e=>e.departmentId===CU.departmentId);
@@ -6541,18 +6943,15 @@ window.rejectLeaveRequestStage = async (id, stage) => {
 };
 
 // بيوزّع daysFromBalance و daysUnpaid على الدورات المالية اللي الطلب بيقطعها (حسب تاريخ كل يوم فعليًا)، وبيبعت التحديث لكل دورة على حدة
-async function applySplitAcrossPeriods(employeeId, billableDates, totalDaysFromBalance, totalDaysUnpaid, leaveTypeLabel, dateFrom, dateTo) {
-  const perPeriod = allocateLeaveDaysAcrossPeriods(billableDates, totalDaysFromBalance);
-  for (const period in perPeriod) {
-    const { fromBalance, unpaid } = perPeriod[period];
-    await bumpMonthlySheet(employeeId, period, { leaveFromBalance: fromBalance, leaveUnpaid: unpaid },
-      unpaid>0 ? `${leaveTypeLabel} بالخصم ${unpaid} يوم (ضمن الفترة من ${dateFrom} لغاية ${dateTo})` : null);
-  }
-}
 
 async function settleLeaveStage(id, stage, approved, override=false) {
   const rdoc = await getDoc(doc(db,'leaveRequests',id));
+  if (!rdoc.exists()) throw new Error('الطلب غير موجود');
   const r = rdoc.data();
+  // طلب اتبتّ فيه قبل كده: مفيش موافقة ولا رفض تاني عليه (بيمنع الخصم المكرر والسجل المتناقض)
+  if (r.status === 'approved' || r.status === 'rejected') {
+    throw new Error(`تعذّر تنفيذ الإجراء — الطلب تم البتّ فيه بالفعل (الحالة: ${r.status==='approved'?'معتمد':'مرفوض'}).`);
+  }
   const patch = stage==='manager'
     ? { managerApproved: approved, managerApprovedBy: CU.email, managerApprovedAt: Date.now() }
     : { hrApproved: approved, hrApprovedBy: CU.email, hrApprovedAt: Date.now() };
@@ -6560,7 +6959,7 @@ async function settleLeaveStage(id, stage, approved, override=false) {
 
   if (approved===false) {
     // رفض من أي مرحلة يكفي لرفض الطلب نهائياً، مفيش داعي ننتظر المرحلة التانية
-    await updateDoc(doc(db,'leaveRequests',id), { ...patch, status:'rejected' });
+    await revokeLeaveRequest(id, 'reject', patch);
     await logAudit('رفض طلب إجازة', r.employeeId, r.employeeName, { stage, dateFrom:r.dateFrom, dateTo:r.dateTo, daysCount:r.daysCount });
     return;
   }
@@ -6578,31 +6977,13 @@ async function settleLeaveStage(id, stage, approved, override=false) {
       await logAudit('رفض تلقائي لطلب إجازة (تعارض حضور)', r.employeeId, r.employeeName, { conflictDate, dateFrom:r.dateFrom, dateTo:r.dateTo });
       throw new Error(`تعذّر اعتماد الطلب — الموظف سجّل حضورًا فعليًا في تاريخ ${conflictDate}. تم رفض الطلب تلقائيًا.`);
     }
-    // اكتملت الموافقتين — دلوقتي بس يتخصم من الرصيد فعليًا
-    const leaveType = r.leaveType || 'regular';
-    const field = LEAVE_TYPES[leaveType].field;
-    const emp = _employees.find(e=>e.id===r.employeeId);
-    const eligible = override || hasSixMonthsService(emp, r.dateFrom, leaveType);
-    let daysFromBalance, daysUnpaid;
-    if (!eligible) {
-      // لسه ما كملش 6 شهور خدمة — الإجازة كلها بالخصم من غير ما تمس رصيده
-      daysFromBalance = 0;
-      daysUnpaid = r.daysCount;
-    } else {
-      const balance = leaveBalanceOf(emp, leaveType);
-      daysFromBalance = Math.min(r.daysCount, Math.max(0,balance));
-      daysUnpaid = r.daysCount - daysFromBalance;
-      await updateDoc(doc(db,'employees',r.employeeId), { [field]: balance - daysFromBalance });
-    }
-    await updateDoc(doc(db,'leaveRequests',id), { ...patch, status:'approved', daysFromBalance, daysUnpaid, sixMonthOverride: !!override, sixMonthEligible: eligible });
-    await applySplitAcrossPeriods(r.employeeId, billableDatesOf(r), daysFromBalance, daysUnpaid, LEAVE_TYPES[leaveType].label, r.dateFrom, r.dateTo);
-    await logAudit('اعتماد طلب إجازة (خصم رصيد)', r.employeeId, r.employeeName, { leaveType, dateFrom:r.dateFrom, dateTo:r.dateTo, daysFromBalance, daysUnpaid, sixMonthOverride: !!override });
+    // اكتملت الموافقتين — دلوقتي بس يتخصم من الرصيد فعليًا (معاملة واحدة بتتأكد إن الطلب لسه معلّق)
+    await finalizeLeaveApproval(id, patch, override);
   } else {
     // لسه مستني موافقة المرحلة التانية
     await updateDoc(doc(db,'leaveRequests',id), patch);
   }
 }
-
 // نسخة قديمة (موافقة مرحلة واحدة) — لسه شغالة بس للطلبات القديمة قبل تفعيل الموافقة المزدوجة
 window.approveLeaveRequest = async (id, override) => {
   const msg = override
@@ -6611,7 +6992,9 @@ window.approveLeaveRequest = async (id, override) => {
   if (!(await confirmDialog(msg))) return;
   try {
     const rdoc = await getDoc(doc(db,'leaveRequests',id));
+    if (!rdoc.exists()) throw new Error('الطلب غير موجود');
     const r = rdoc.data();
+    if (r.status !== 'pending') throw new Error(`تعذّر اعتماد الطلب — تم البتّ فيه بالفعل (الحالة: ${r.status==='approved'?'معتمد':'مرفوض'}).`);
     const overlapDate = await leaveOverlapDate(r.employeeId, billableDatesOf(r), id);
     if (overlapDate) throw new Error(`تعذّر اعتماد الطلب — الموظف لديه إجازة معتمدة بالفعل تغطي تاريخ ${overlapDate}. راجع الإجازات المتداخلة أولًا (الطلب ما زال معلّقًا).`);
     const conflictDate = await findAttendanceConflictDate(r.employeeId, billableDatesOf(r), db);
@@ -6619,40 +7002,22 @@ window.approveLeaveRequest = async (id, override) => {
       await updateDoc(doc(db,'leaveRequests',id), { status:'rejected', autoRejectedReason: `تم رفض الطلب تلقائيًا — الموظف سجّل حضورًا فعليًا في تاريخ ${conflictDate}` });
       throw new Error(`تعذّر اعتماد الطلب — الموظف سجّل حضورًا فعليًا في تاريخ ${conflictDate}. تم رفض الطلب تلقائيًا.`);
     }
-    const leaveType = r.leaveType || 'regular';
-    const field = LEAVE_TYPES[leaveType].field;
-    const emp = _employees.find(e=>e.id===r.employeeId);
-    const eligible = override || hasSixMonthsService(emp, r.dateFrom, leaveType);
-    let daysFromBalance, daysUnpaid;
-    if (!eligible) {
-      daysFromBalance = 0;
-      daysUnpaid = r.daysCount;
-    } else {
-      const balance = leaveBalanceOf(emp, leaveType);
-      daysFromBalance = Math.min(r.daysCount, Math.max(0,balance));
-      daysUnpaid = r.daysCount - daysFromBalance;
-      await updateDoc(doc(db,'employees',r.employeeId), { [field]: balance - daysFromBalance });
-    }
-    await updateDoc(doc(db,'leaveRequests',id), { status:'approved', managerApproved:true, hrApproved:true, daysFromBalance, daysUnpaid, approvedBy: CU.email, approvedAt: Date.now(), sixMonthOverride: !!override, sixMonthEligible: eligible });
-    await applySplitAcrossPeriods(r.employeeId, billableDatesOf(r), daysFromBalance, daysUnpaid, LEAVE_TYPES[leaveType].label, r.dateFrom, r.dateTo);
-    await logAudit('اعتماد طلب إجازة (خصم رصيد)', r.employeeId, r.employeeName, { leaveType, dateFrom:r.dateFrom, dateTo:r.dateTo, daysFromBalance, daysUnpaid, sixMonthOverride: !!override });
+    await finalizeLeaveApproval(id, { managerApproved:true, hrApproved:true, approvedBy: CU.email, approvedAt: Date.now() }, override);
     toast('تمت الموافقة على طلب الإجازة بنجاح', 'success');
     renderLeaves();
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
 window.rejectLeaveRequest = async (id) => {
   if (!(await confirmDialog('هل أنت متأكد من رفض طلب الإجازة هذا؟'))) return;
   try {
     const rdoc = await getDoc(doc(db,'leaveRequests',id));
     const r = rdoc.exists() ? rdoc.data() : null;
-    await updateDoc(doc(db,'leaveRequests',id), { status:'rejected', managerApproved:false, rejectedBy: CU.email, rejectedAt: Date.now() });
-    if (r) await logAudit('رفض طلب إجازة', r.employeeId, r.employeeName, { dateFrom:r.dateFrom, dateTo:r.dateTo, daysCount:r.daysCount });
-    toast('تم تسجيل الرفض بنجاح', 'success');
+    const m = await revokeLeaveRequest(id, 'reject', { managerApproved:false, rejectedBy: CU.email, rejectedAt: Date.now() });
+    if (r && !m.noop) await logAudit('رفض طلب إجازة', r.employeeId, r.employeeName, { dateFrom:r.dateFrom, dateTo:r.dateTo, daysCount:r.daysCount, revokedAfterApproval: !!m.wasApproved });
+    toast(m.wasApproved ? 'تم الرفض — رجع الرصيد وتصحح الكشف الشهري' : 'تم تسجيل الرفض بنجاح', 'success');
     renderLeaves();
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
-
 window.renewAllBalances = async () => {
   if (!(await confirmDialog('سيتم تجديد رصيد الإجازة الاعتيادية والعارضة لجميع الموظفين العاملين إلى 14 و7 أيام على التوالي (رصيد إجازة الجواز لا يُجدَّد تلقائيًا — في حال حدوث حالة زواج أخرى، يمكن إضافة رصيدها يدويًا من ملف الموظف). يُنصح بتنفيذ هذا الإجراء في بداية كل عام فقط. هل أنت متأكد؟'))) return;
   try {
@@ -6716,40 +7081,38 @@ async function reconcileHolidayImpact(holidayDate, exemptEmployeeIds, holidayTit
     .map(d=>({ id:d.id, ref:d.ref, ...d.data() }))
     .filter(r => r.status !== 'rejected' && r.dateTo >= holidayDate);
   let affected = 0;
-  for (const r of candidates) {
-    if ((exemptEmployeeIds||[]).includes(r.employeeId)) continue;
-    const dates = billableDatesOf(r);
-    const idx = dates.indexOf(holidayDate);
-    if (idx === -1) continue; // اليوم ده أصلاً مش محسوب على الموظف ده (كان ويكند بتاعته أصلاً مثلاً)
-    const newDates = dates.filter(d=>d!==holidayDate);
-    const patch = {
-      billableDates: newDates, daysCount: newDates.length,
-      holidayAdjustments: [...(r.holidayAdjustments||[]), { date: holidayDate, title: holidayTitle, adjustedAt: Date.now() }]
-    };
-    if (r.status === 'approved') {
-      const wasFromBalance = idx < (r.daysFromBalance||0);
-      const period = periodForDate(holidayDate);
-      if (wasFromBalance) {
-        patch.daysFromBalance = Math.max(0, (r.daysFromBalance||0) - 1);
-        const emp = _employees.find(e=>e.id===r.employeeId);
-        if (emp) {
-          const field = LEAVE_TYPES[r.leaveType||'regular'].field;
-          await updateDoc(doc(db,'employees',r.employeeId), { [field]: leaveBalanceOf(emp, r.leaveType||'regular') + 1 });
-        }
-        await bumpMonthlySheet(r.employeeId, period, { leaveFromBalance: -1 },
-          `تصحيح تلقائي: يوم ${holidayDate} أصبح إجازة رسمية (${holidayTitle}) — أُعيد إلى رصيد الموظف`);
-      } else {
-        patch.daysUnpaid = Math.max(0, (r.daysUnpaid||0) - 1);
-        await bumpMonthlySheet(r.employeeId, period, { leaveUnpaid: -1 },
-          `تصحيح تلقائي: يوم ${holidayDate} أصبح إجازة رسمية (${holidayTitle})`);
+  for (const r0 of candidates) {
+    if ((exemptEmployeeIds||[]).includes(r0.employeeId)) continue;
+    if (billableDatesOf(r0).indexOf(holidayDate) === -1) continue; // اليوم ده أصلاً مش محسوب على الموظف ده (كان ويكند بتاعته أصلاً مثلاً)
+    const period = periodForDate(holidayDate);
+    const reqRef = doc(db,'leaveRequests',r0.id);
+    // كل طلب في معاملة لوحده: رصيد + كشف + الطلب نفسه
+    const done = await leaveTx({ empId: r0.employeeId, reqRef, periods: r0.status==='approved' ? [period] : [], compute: ({ req }) => {
+      if (!req) return { meta:{ skip:true } };
+      const dates = billableDatesOf(req); const idx = dates.indexOf(holidayDate);
+      if (idx === -1) return { meta:{ skip:true } }; // اتعدّل بالفعل (تفادي تصحيح مرتين)
+      const newDates = dates.filter(d=>d!==holidayDate);
+      const patch = {
+        billableDates: newDates, daysCount: newDates.length,
+        holidayAdjustments: [...(req.holidayAdjustments||[]), { date: holidayDate, title: holidayTitle, adjustedAt: Date.now() }]
+      };
+      const out = { reqPatch: patch, meta:{ skip:false } };
+      if (req.status === 'approved') {
+        const type = LEAVE_TYPES[req.leaveType] ? req.leaveType : 'regular';
+        const fbShare = Math.min(1, Math.max(0, (req.daysFromBalance||0) - idx)); // نصيب اليوم ده من الرصيد (بيدعم الكسور)
+        const unpaidShare = r2(1 - fbShare);
+        patch.daysFromBalance = Math.max(0, r2((req.daysFromBalance||0) - fbShare));
+        patch.daysUnpaid = Math.max(0, r2((req.daysUnpaid||0) - unpaidShare));
+        if (fbShare > 0) out.balanceDelta = { [type]: fbShare };
+        out.sheetOps = [{ period, add: fbShare>0 ? { [type]: -fbShare } : {}, unpaid: -unpaidShare,
+          note: fbShare>0 ? `تصحيح تلقائي: يوم ${holidayDate} أصبح إجازة رسمية (${holidayTitle}) — أُعيد إلى رصيد الموظف` : `تصحيح تلقائي: يوم ${holidayDate} أصبح إجازة رسمية (${holidayTitle})` }];
       }
-    }
-    await updateDoc(r.ref, patch);
-    affected++;
+      return out;
+    }});
+    if (!done.meta || !done.meta.skip) affected++;
   }
   return affected;
 }
-
 window.saveHoliday = async () => {
   const date = document.getElementById('hol-date').value;
   const title = document.getElementById('hol-title').value.trim();
@@ -6882,11 +7245,12 @@ window.saveAdvance = async () => {
 };
 
 window.cancelAdvance = async (id) => {
-  if (!(await confirmDialog('هل أنت متأكد من إلغاء هذه السلفة؟ لن يتم خصم أي أقساط إضافية بعد الآن، وستبقى الأقساط المخصومة حتى الآن كما هي.'))) return;
+  const cancelledAtPeriod = periodForDate(todayStr()); // أول دورة مش هيتخصم فيها قسط. الأقساط قبلها بتفضل محسوبة في أي إعادة حساب
+  if (!(await confirmDialog(`هل أنت متأكد من إلغاء هذه السلفة؟ لن يتم خصم أي أقساط من دورة ${cancelledAtPeriod} وما بعدها، وستبقى الأقساط المخصومة قبلها كما هي.`))) return;
   try {
     const a = _advancesCache.find(x=>x.id===id);
-    await updateDoc(doc(db,'advances',id), { status:'cancelled' });
-    if (a) await logAudit('إلغاء سلفة', a.employeeId, _employees.find(e=>e.id===a.employeeId)?.name, { amount:a.amount, remainingMonths: a.months });
+    await updateDoc(doc(db,'advances',id), { status:'cancelled', cancelledAtPeriod, cancelledAt: Date.now() });
+    if (a) await logAudit('إلغاء سلفة', a.employeeId, _employees.find(e=>e.id===a.employeeId)?.name, { amount:a.amount, remainingMonths: a.months, cancelledAtPeriod });
     toast('تم إلغاء السلفة بنجاح', 'success'); renderAdvances();
   }
   catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
@@ -7061,6 +7425,8 @@ window.saveUser = async () => {
 };
 
 window.revokeUser = async (id) => {
+  // الأدمن مينفعش يلغي وصوله هو نفسه (كان ممكن يقفل على نفسه من النظام)
+  if (CU && (id === CU.uid || id === CU.id)) { toast('لا يمكنك إلغاء وصولك أنت — اطلب من أدمن آخر', 'error'); return; }
   if (!(await confirmDialog('سيتم إلغاء وصول هذا المستخدم إلى النظام. سيبقى حساب الدخول في Firebase Authentication موجودًا، ويجب حذفه يدويًا من الـ Console إذا رغبت في حذفه نهائيًا. هل أنت متأكد؟'))) return;
   try { await deleteDocAudited('users',id); toast('تم إلغاء وصول المستخدم بنجاح', 'success'); renderUsers(); }
   catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
