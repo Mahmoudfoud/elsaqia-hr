@@ -2950,6 +2950,7 @@ window.saveEmployee = async () => {
   try {
     let empId = window._editEmpId;
     const oldCode = empId ? (_employees.find(x=>x.id===empId)?.code || null) : null;
+    const oldDeptId = empId ? (_employees.find(x=>x.id===empId)?.departmentId || null) : null;
     if (empId) {
       await updateDoc(doc(db,'employees',empId), data);
     } else {
@@ -2967,6 +2968,11 @@ window.saveEmployee = async () => {
       if (dept && dept.managerEmployeeId === empId) {
         await updateDoc(doc(db,'departments',departmentId), { managerEmployeeId: null });
       }
+    }
+    // لو الموظف اتنقل من قسم لقسم تاني وكان مدير القسم القديم، القسم القديم ميفضلش يعرض اسمه كمدير
+    if (oldDeptId && oldDeptId !== departmentId) {
+      const od = _departments.find(d=>d.id===oldDeptId);
+      if (od && od.managerEmployeeId === empId) await updateDoc(doc(db,'departments',oldDeptId), { managerEmployeeId: null });
     }
     toast(window._editEmpId ? 'تم تعديل بيانات الموظف بنجاح' : 'تمت إضافة الموظف بنجاح', 'success');
     if (salaryNote) toast(salaryNote, 'success');
@@ -4109,6 +4115,7 @@ async function kioskRenderProfileBody() {
       const total = LEAVE_TYPES[type].defaultBalance;
       const remaining = leaveBalanceOf(emp, type);
       const used = Math.max(0, total - remaining);
+      if (remaining > total) return `<div style="display:flex;justify-content:space-between;font-size:13px"><span>${label}</span><span style="font-weight:800">${remaining} يوم</span></div>`; // رصيد مخصّص أعلى من الأساسي: مفيش "مستهلك" نقدر نحسبه بدقة
       return `<div style="display:flex;justify-content:space-between;font-size:13px"><span>${label}</span><span style="font-weight:800">${remaining} من ${total} يوم</span></div>
         <div style="font-size:10.5px;color:var(--slate-500);margin-top:-4px;margin-bottom:2px">استهلكت ${used} يوم من رصيدك</div>`;
     };
@@ -4121,6 +4128,8 @@ async function kioskRenderProfileBody() {
         <div style="display:flex;justify-content:space-between;font-size:13px"><span>رصيد الإذن الشخصي (دورة ${esc(ppPeriod)})</span><span style="font-weight:800">${minutesToHoursLabel(ppRemaining)} من ${minutesToHoursLabel(emp.permissionMinutesPerCycle||PERSONAL_PERMISSION_CYCLE_MINUTES)}</span></div>
         <div style="font-size:11px;color:var(--slate-500)">أقصى إذن فوري واحد: ${minutesToHoursLabel(PERSONAL_PERMISSION_CYCLE_MINUTES)}</div>
         <div style="font-size:10.5px;color:var(--slate-500);margin-top:-4px;margin-bottom:2px">استهلكت ${minutesToHoursLabel(ppUsed)} من رصيد الإذن هذه الدورة</div>
+        <div style="font-size:11px;color:var(--slate-500);margin-top:4px">أرقام الراتب أدناه لدورة ${esc(curPeriod)} (من ${esc(cycleRangeForPeriod(curPeriod).startDate)} حتى ${esc(cycleRangeForPeriod(curPeriod).endDate)})</div>
+        ${ppPeriod !== curPeriod ? `<div style="font-size:11px;color:var(--ac-700)">الدورة الجارية الآن هي دورة ${esc(ppPeriod)} (بدأت ${esc(cycleRangeForPeriod(ppPeriod).startDate)})، ورصيد الإذن الشخصي أعلاه محسوب عليها.</div>` : ''}
         <div style="display:flex;justify-content:space-between;font-size:13px"><span>صافي الراتب الأساسي</span><span style="font-weight:800">${netSalary} ج.م</span></div>
         <div style="display:flex;justify-content:space-between;font-size:13px"><span>+ قيمة الأيام والساعات الإضافية هذا الشهر</span><span style="font-weight:800;color:var(--ok-600)">${extraAmount+otAmount} ج.م</span></div>
         <div style="display:flex;justify-content:space-between;font-size:13px"><span>+ قيمة المكافآت هذا الشهر</span><span style="font-weight:800;color:var(--ok-600)">${rewardAmount} ج.م</span></div>
@@ -4323,10 +4332,14 @@ window.kioskShowMyLeaveRequests = async () => {
     const approvalBit = (v, label) => v===true ? `<span style="color:var(--ok-700)"><i class="fas fa-check-circle"></i> ${label}: موافق</span>`
       : v===false ? `<span style="color:var(--danger-600)"><i class="fas fa-times-circle"></i> ${label}: مرفوض</span>`
       : `<span style="color:var(--slate-500)"><i class="fas fa-hourglass-half"></i> ${label}: قيد الانتظار</span>`;
+    const finalBit = (r) => r.status==='approved' ? '<span style="color:var(--ok-700);font-weight:800"><i class="fas fa-circle-check"></i> معتمدة</span>'
+      : r.status==='rejected' ? '<span style="color:var(--danger-600);font-weight:800"><i class="fas fa-circle-xmark"></i> مرفوضة</span>'
+      : '<span style="color:var(--warn-600);font-weight:800"><i class="fas fa-hourglass-half"></i> قيد المراجعة</span>';
     const rows = reqs.map(r => `
       <div style="text-align:right;background:var(--slate-100);border-radius:10px;padding:12px 14px;margin-bottom:8px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <div style="font-weight:700;font-size:13px">${(LEAVE_TYPES[r.leaveType]||LEAVE_TYPES.regular).label} — ${esc(r.dateFrom)} → ${esc(r.dateTo)} (${r.daysCount} يوم)</div>
+          <div style="font-size:12px">${finalBit(r)}</div>
         </div>
         <div style="display:flex;gap:12px;margin-top:6px;font-size:11.5px;flex-wrap:wrap">
           ${approvalBit(r.managerApproved,'مديرك المباشر')}
@@ -4464,7 +4477,9 @@ window.kioskShowMyPersonalPermissionRequests = async () => {
   try { await webauthnVerify(emp); }
   catch(e) { body.innerHTML = `<div class="auth-err">${formatFirestoreError('فشل التحقق من البصمة', e)}</div><div style="margin-top:10px"><a href="javascript:void(0)" onclick="kioskLoadStatus()" style="font-size:11.5px">→ رجوع</a></div>`; return; }
   document.getElementById('kiosk-body').innerHTML = '<div class="empty"><i class="fas fa-spinner fa-spin"></i><p>جاري التحميل...</p></div>';
-  const snap = await getDocs(query(collection(secDb,'personalPermissionRequests'), where('employeeId','==',emp.id)));
+  let snap;
+  try { snap = await getDocs(query(collection(secDb,'personalPermissionRequests'), where('employeeId','==',emp.id))); }
+  catch(e) { document.getElementById('kiosk-body').innerHTML = `<div class="auth-err">${formatFirestoreError('خطأ', e)}</div><div style="margin-top:10px"><a href="javascript:void(0)" onclick="kioskLoadStatus()" style="font-size:11.5px">رجوع</a></div>`; return; }
   const reqs = snap.docs.map(d=>d.data()).sort((a,b)=>(b.requestedAt||0)-(a.requestedAt||0));
   let html = `<div style="font-weight:800;font-size:15px;margin-bottom:10px">طلبات إذني الشخصي</div>`;
   if (!reqs.length) {
@@ -4720,7 +4735,9 @@ async function renderDaily() {
   const body = document.getElementById('daily-body');
   body.innerHTML = '<div class="empty"><i class="fas fa-spinner fa-spin"></i><p>جاري التحميل...</p></div>';
 
-  const holiday = await getHolidayForDate(date, db);
+  let holiday;
+  try { holiday = await getHolidayForDate(date, db, { throwOnError:true }); }
+  catch(e) { body.innerHTML = `<div class="empty"><p>${formatFirestoreError('تعذّرت قراءة الإجازات الرسمية', e)}</p></div>`; return; }
   const exemptIds = holiday ? (holiday.exemptEmployeeIds||[]) : null;
 
   let attSnap, markSnap, ppSnapDaily;
@@ -5291,6 +5308,7 @@ window.approveOvertime = async (id) => {
     const ref = doc(db,'attendance',id);
     const snap = await getDoc(ref); const v = snap.exists() ? snap.data() : null;
     if (v && v.overtimeApproved) { toast('تمت الموافقة على هذا الوقت الإضافي من قبل', 'error'); renderOvertime(); return; }
+    _otHintCache = null;
     await updateDoc(ref, { overtimeApproved:true, overtimeRejected:false, approvedBy: CU?.email||'admin', approvedAt: Date.now() }); // الموافقة والرفض مش بيتجمعوا على نفس السجل
     if (v) await logAudit('اعتماد وقت إضافي', v.employeeId, v.employeeName||null, { date:v.date, minutes:v.pendingOvertimeMinutes||0 });
     toast('تمت الموافقة بنجاح — لتحميله في الكشف الشهري استخدم زر "تحميل" في خانة الإضافي', 'success');
@@ -5302,6 +5320,7 @@ window.rejectOvertime = async (id) => {
   try {
     const ref = doc(db,'attendance',id);
     const snap = await getDoc(ref); const v = snap.exists() ? snap.data() : null;
+    _otHintCache = null;
     await updateDoc(ref, { overtimeRejected:true, overtimeApproved:false, rejectedBy: CU?.email||'admin', rejectedAt: Date.now() });
     if (v) await logAudit('رفض وقت إضافي', v.employeeId, v.employeeName||null, { date:v.date, minutes:v.pendingOvertimeMinutes||0 });
     toast('تم تسجيل الرفض بنجاح', 'success');
@@ -5412,11 +5431,18 @@ async function renderMonthly() {
   try { await fillApprovedOvertimeHints(period, activeEmps); } catch(e) {}
 }
 window.renderMonthly = renderMonthly;
+// كاش دقيقتين لكل دورة: الصفحة بتتعاد رسمها بعد كل حفظ صف، ومش عايزين نقرا كل انصرافات الدورة (مئات المستندات) في كل مرة. بيتمسح عند اعتماد/رفض الإضافي.
+let _otHintCache = null;
 async function fillApprovedOvertimeHints(period, emps) {
-  const { startDate, endDate } = cycleRangeForPeriod(period);
-  const snap = await getDocs(query(collection(db,'attendance'), where('type','==','checkout'), where('date','>=',startDate), where('date','<=',endDate)));
-  const mins = {};
-  snap.docs.forEach(d => { const v = d.data(); if (v.overtimeApproved && !v.overtimeRejected && v.pendingOvertimeMinutes) mins[v.employeeId] = (mins[v.employeeId]||0) + v.pendingOvertimeMinutes; });
+  let mins;
+  if (_otHintCache && _otHintCache.period === period && Date.now() - _otHintCache.at < 120000) mins = _otHintCache.mins;
+  else {
+    const { startDate, endDate } = cycleRangeForPeriod(period);
+    const snap = await getDocs(query(collection(db,'attendance'), where('type','==','checkout'), where('date','>=',startDate), where('date','<=',endDate)));
+    mins = {};
+    snap.docs.forEach(d => { const v = d.data(); if (v.overtimeApproved && !v.overtimeRejected && v.pendingOvertimeMinutes) mins[v.employeeId] = (mins[v.employeeId]||0) + v.pendingOvertimeMinutes; });
+    _otHintCache = { period, at: Date.now(), mins };
+  }
   emps.forEach(e => {
     const box = document.getElementById(`ms-ot-avail-${e.id}`); if (!box) return;
     const m = Math.round(mins[e.id]||0);
@@ -5433,28 +5459,67 @@ window.loadApprovedOvertime = (empId, minutes) => {
   const box = document.getElementById(`ms-ot-avail-${empId}`); if (box) box.innerHTML = '';
 };
 
+// الجزء اللي جاي من طلبات إجازة معتمدة في كشف (موظف، دورة) = مجموع أثر الطلبات المعتمدة المتقاطعة مع الدورة (بنفس توزيع الاعتماد، ناقص اللي اترجّع بقطع الإجازة).
+// ده بيتخصم من الرصيد وقت الاعتماد وصاحبه الطلب نفسه، فحذف الكشف مبيرجّعوش (لإلغائه يتحذف/يترفض الطلب).
+function requestPartOfSheet(reqs, period) {
+  const part = emptyByType(); let unpaid = 0;
+  reqs.forEach(req => {
+    if (!req || req.status !== 'approved') return;
+    const rv = leaveReversal(req);
+    rv.ops.forEach(op => { if (op.period !== period) return; LEAVE_TYPE_KEYS.forEach(t => { part[t] = r2(part[t] + Math.max(0, -(op.add?.[t]||0))); }); unpaid = r2(unpaid + Math.max(0, -(op.unpaid||0))); });
+  });
+  return { part, unpaid };
+}
+// قبل ما نحذف: نجيب الطلبات المعتمدة المتقاطعة مع دورة الكشف (قراءة تمهيدية بس — المعاملة بتعيد قراءتهم)
+async function approvedRequestRefsForSheet(empId, period) {
+  const { startDate, endDate } = cycleRangeForPeriod(period);
+  const snap = await getDocs(query(collection(db,'leaveRequests'), where('employeeId','==',empId), where('status','==','approved')));
+  return snap.docs.filter(d => { const r = d.data(); return (r.dateFrom||'') <= endDate && (r.dateTo||'') >= startDate; }).map(d => d.ref);
+}
 window.deleteMonthlyRow = async (docId) => {
-  if (!(await confirmDialog('هل أنت متأكد من حذف بيانات الكشف الشهري لهذا الموظف عن هذا الشهر؟'))) return;
   try {
-    // نفس السلوك القديم: لو الصف فيه إجازة من الرصيد متزامنة فعليًا مع رصيد الموظف، بترجع لرصيده قبل ما نمسح السجل
-    // (دلوقتي من الدفتر leaveBalanceByType، حتى لو الإجازة جاية من طلب معتمد). كشف قديم من غير أي علامة مزامنة: مفيش رجوع، زي ما كان.
     const ref = doc(db,'monthlySheets',docId);
-    let s0 = null;
+    const pre = await getDoc(ref);
+    if (!pre.exists()) { toast('البيانات غير موجودة (ربما تم حذفها بالفعل)', 'error'); return; }
+    const sd0 = pre.data();
+    const reqRefs = await approvedRequestRefsForSheet(sd0.employeeId, sd0.period);
+    // تقدير للرسالة بس (الحساب الحقيقي جوّا المعاملة)
+    const byType0 = sd0.leaveBalanceByType ? normByType(sd0.leaveBalanceByType)
+      : (sd0.leaveFromBalanceType != null && sd0.leaveFromBalance ? { ...emptyByType(), [LEAVE_TYPES[sd0.leaveFromBalanceType] ? sd0.leaveFromBalanceType : 'regular']: r2(sd0.leaveFromBalance) } : emptyByType());
+    const reqDocs0 = await Promise.all(reqRefs.map(r => getDoc(r)));
+    const est = requestPartOfSheet(reqDocs0.filter(d=>d.exists()).map(d=>d.data()), sd0.period);
+    const manualEst = r2(LEAVE_TYPE_KEYS.reduce((a,t) => a + Math.max(0, r2(byType0[t] - est.part[t])), 0));
+    const keptEst = r2(LEAVE_TYPE_KEYS.reduce((a,t) => a + Math.min(byType0[t], est.part[t]), 0));
+    let msg = 'هل أنت متأكد من حذف بيانات الكشف الشهري لهذا الموظف عن هذا الشهر؟';
+    if (manualEst > 0) msg += `\nسيُعاد ${manualEst} يوم (المسجّل يدويًا في الكشف) إلى رصيد الموظف.`;
+    if (keptEst > 0) msg += `\nتنبيه: يتضمن الكشف ${keptEst} يوم من طلبات إجازة معتمدة — لن يُعاد رصيدها لأن الطلبات ما زالت معتمدة. لإلغائها احذف الطلب أو ارفضه من صفحة الإجازات.`;
+    if (!(await confirmDialog(msg))) return;
+    // المعاملة: بتعيد قراءة الكشف والموظف والطلبات، وبترجّع الجزء اليدوي بس (الرصيد المخصوم فعلًا من الكشف − أثر الطلبات المعتمدة)
+    let s0 = null, refunded = emptyByType(), kept = emptyByType();
     await runTransaction(db, async (tx) => {
       const sSnap = await tx.get(ref);
-      if (!sSnap.exists()) return;
+      if (!sSnap.exists()) { s0 = null; return; }
       const sd = sSnap.data(); s0 = sd;
       const byType = sd.leaveBalanceByType ? normByType(sd.leaveBalanceByType)
         : (sd.leaveFromBalanceType != null && sd.leaveFromBalance ? { ...emptyByType(), [LEAVE_TYPES[sd.leaveFromBalanceType] ? sd.leaveFromBalanceType : 'regular']: r2(sd.leaveFromBalance) } : emptyByType());
       const empRef = doc(db,'employees',sd.employeeId);
       const eSnap = await tx.get(empRef);
+      const reqs = [];
+      for (const rr of reqRefs) { const rs = await tx.get(rr); if (rs.exists()) reqs.push(rs.data()); }
+      const { part } = requestPartOfSheet(reqs, sd.period);
       const patch = {};
-      if (eSnap.exists()) LEAVE_TYPE_KEYS.forEach(t => { if (byType[t] > 0) patch[LEAVE_TYPES[t].field] = r2(leaveBalanceOf(eSnap.data(),t) + byType[t]); });
+      refunded = emptyByType(); kept = emptyByType();
+      LEAVE_TYPE_KEYS.forEach(t => {
+        const manual = Math.max(0, r2(byType[t] - part[t]));
+        kept[t] = r2(byType[t] - manual);
+        refunded[t] = manual;
+        if (manual > 0 && eSnap.exists()) patch[LEAVE_TYPES[t].field] = r2(leaveBalanceOf(eSnap.data(),t) + manual);
+      });
       if (Object.keys(patch).length) tx.update(empRef, patch);
       tx.delete(ref);
     });
     if (!s0) { toast('البيانات غير موجودة (ربما تم حذفها بالفعل)', 'error'); return; }
-    await logAudit('حذف سجل (كشف شهري)', s0.employeeId, null, { collection:'monthlySheets', id:docId, period:s0.period });
+    await logAudit('حذف سجل (كشف شهري)', s0.employeeId, null, { collection:'monthlySheets', id:docId, period:s0.period, refundedManualDays: r2(sumByType(refunded)), keptRequestDays: r2(sumByType(kept)) });
     toast('تم الحذف بنجاح', 'success'); renderMonthly();
   } catch(e) { toast(formatFirestoreError('حدث خطأ', e), 'error'); }
 };
@@ -6055,7 +6120,13 @@ window.saveEvalRow = async (empId) => {
   if (!Object.keys(mine).length) { toast('ليس لديك صلاحية إدخال أي درجة', 'error'); return; }
   try {
     const existing = await getDocs(query(collection(db,'evaluations'), where('employeeId','==',empId), where('period','==',period)));
-    const ref = existing.empty ? doc(db,'evaluations', `${empId}_${period}`) : existing.docs[0].ref;
+    let ref;
+    if (existing.empty) {
+      // مفيش مستند لسه: قواعد القراءة بتعتمد على resource.data فقراءة مستند غير موجود بالمعرّف ممكن تتـرفض. فبننشئه الأول بدرجتي بس
+      // (دمج merge بدون قراءة)، وبعدها المعاملة بتقرا المستند الموجود وتدمج وتحسب النسبة النهائية
+      ref = doc(db,'evaluations', `${empId}_${period}`);
+      await setDoc(ref, { employeeId:empId, period, ...mine, createdAt:Date.now(), updatedAt:Date.now() }, { merge:true });
+    } else ref = existing.docs[0].ref;
     const merged = await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       const cur = snap.exists() ? snap.data() : {};
@@ -6269,9 +6340,6 @@ window.generateCustomReport = async () => {
     wantAttendance: document.getElementById('rep-attendance').checked
   };
 
-  const targets = empSel==='__all__' ? _employees.filter(e=>e.status!=='resigned') : [_employees.find(e=>e.id===empSel)].filter(Boolean);
-  if (!targets.length) { body.innerHTML = '<div class="empty"><p>لا يوجد موظفون</p></div>'; return; }
-
   // بناء قائمة الدورات الشهرية المتقاطعة مع الفترة المطلوبة
   const periods = [];
   let curP = periodForDate(dateFrom);
@@ -6286,6 +6354,10 @@ window.generateCustomReport = async () => {
   // تقسيم لمجموعات بحد أقصى 10 (قيد Firestore على where...in)
   const periodChunks = [];
   for (let i=0;i<periods.length;i+=10) periodChunks.push(periods.slice(i,i+10));
+  // "كل الموظفين": النشطين + المستقيلين اللي كانوا شغالين في أي دورة من الدورات المحسوبة (مستقيل بتاريخ استقالة داخل الفترة أو بعدها)
+  const targets = empSel==='__all__' ? _employees.filter(e=>e.status!=='resigned' || periods.some(pp=>employeeInPeriod(e,pp))) : [_employees.find(e=>e.id===empSel)].filter(Boolean);
+  if (!targets.length) { body.innerHTML = '<div class="empty"><p>لا يوجد موظفون</p></div>'; return; }
+  const cycleFrom = cycleRangeForPeriod(periods[0]).startDate, cycleTo = cycleRangeForPeriod(periods[periods.length-1]).endDate;
 
   try {
     const results = await Promise.all(targets.map(async emp=>{
@@ -6305,8 +6377,8 @@ window.generateCustomReport = async () => {
           getDocs(query(collection(db,'attendance'), where('employeeId','==',emp.id), where('type','==','checkout'), where('date','>=',dateFrom), where('date','<=',dateTo))),
           getDocs(query(collection(db,'dailyMarks'), where('employeeId','==',emp.id), where('date','>=',dateFrom), where('date','<=',dateTo)))
         ]);
-        const checkinByDate = {}; checkinSnap.docs.forEach(d=>{ const v=d.data(); checkinByDate[v.date]=v.time; });
-        const checkoutByDate = {}; checkoutSnap.docs.forEach(d=>{ const v=d.data(); checkoutByDate[v.date]=v.time; });
+        const checkinByDate = {}; checkinSnap.docs.forEach(d=>{ const v=d.data(); if (!checkinByDate[v.date] || v.time < checkinByDate[v.date]) checkinByDate[v.date]=v.time; });
+        const checkoutByDate = {}; checkoutSnap.docs.forEach(d=>{ const v=d.data(); if (!checkoutByDate[v.date] || v.time > checkoutByDate[v.date]) checkoutByDate[v.date]=v.time; });
         const markByDate = {}; markSnap.docs.forEach(d=>{ const v=d.data(); markByDate[v.date]=v.status; });
         const allDates = new Set([...Object.keys(checkinByDate), ...Object.keys(checkoutByDate), ...Object.keys(markByDate)]);
         attendanceDays = Array.from(allDates).sort().map(dt=>({ date:dt, checkinTime: checkinByDate[dt]||null, checkoutTime: checkoutByDate[dt]||null, status: markByDate[dt]||null }));
@@ -6329,7 +6401,7 @@ window.generateCustomReport = async () => {
       };
     }));
 
-    window._lastReport = { results, dateFrom, dateTo, flags };
+    window._lastReport = { results, dateFrom, dateTo, flags, cycleFrom, cycleTo };
     renderReportResults();
     document.getElementById('rep-print-btn').style.display = '';
     document.getElementById('rep-excel-btn').style.display = '';
@@ -6339,8 +6411,9 @@ window.generateCustomReport = async () => {
 };
 
 function renderReportResults() {
-  const { results, dateFrom, dateTo, flags } = window._lastReport;
+  const { results, dateFrom, dateTo, flags, cycleFrom, cycleTo } = window._lastReport;
   const body = document.getElementById('reports-body');
+  const cycleNote = (cycleFrom && (cycleFrom !== dateFrom || cycleTo !== dateTo));
   const cols = [];
   if (flags.wantEval) cols.push(['evalAvg','متوسط التقييم %', v=>v==null?'—':v+'%']);
   if (flags.wantLeave) cols.push(['leaveFromBalance','إجازة من الرصيد', v=>v]);
@@ -6352,7 +6425,7 @@ function renderReportResults() {
   if (flags.wantReward) cols.push(['rewardDays','مكافآت', v=>v]);
   if (flags.wantExtra) { cols.push(['overtimeHours','ساعات إضافية', v=>v]); cols.push(['extraDays','أيام إضافية', v=>v]); }
 
-  let html = `<div class="card"><div class="card-body" style="font-size:12.5px;color:var(--slate-500)">الفترة: من ${dateFrom} حتى ${dateTo}</div></div>`;
+  let html = `<div class="card"><div class="card-body" style="font-size:12.5px;color:var(--slate-500)">الفترة المطلوبة: من ${dateFrom} حتى ${dateTo}${cycleNote ? `<div style="margin-top:6px;color:var(--warn-600)"><i class="fas fa-circle-info"></i> الدورات المحسوبة: من ${cycleFrom} حتى ${cycleTo}. أرقام الإجازات والغياب والإذن والجزاءات والإضافي مأخوذة من الكشوف الشهرية بإجمالي الدورة كاملة (26–25) وليست محصورة في الفترة المطلوبة${flags.wantAttendance ? '، أما تفاصيل الحضور يوم بيوم فهي ضمن الفترة المطلوبة بالضبط' : ''}.</div>` : ''}</div></div>`;
 
   if (cols.length) {
     html += `<div class="card" style="margin-top:12px;overflow-x:auto"><table class="tbl">
@@ -6399,7 +6472,7 @@ window.printCustomReport = () => {
 // تصدير التقرير المخصص لملف Excel — نفس البيانات اللي عملنا منها التقرير المطبوع، في شيتين (ملخص + تفاصيل حضور لو مفعّلة)
 window.exportReportToExcel = () => {
   if (!window._lastReport) { toast('يُرجى إنشاء التقرير أولًا', 'error'); return; }
-  const { results, dateFrom, dateTo, flags } = window._lastReport;
+  const { results, dateFrom, dateTo, flags, cycleFrom, cycleTo } = window._lastReport;
 
   const cols = [['emp','الموظف']];
   if (flags.wantEval) cols.push(['evalAvg','متوسط التقييم %']);
@@ -6416,6 +6489,9 @@ window.exportReportToExcel = () => {
   results.forEach(r=>{
     aoa.push(cols.map(([key])=> key==='emp' ? r.emp.name : (r[key] ?? '')));
   });
+  aoa.push([]);
+  aoa.push([`الفترة المطلوبة: من ${dateFrom} حتى ${dateTo}`]);
+  if (cycleFrom && (cycleFrom !== dateFrom || cycleTo !== dateTo)) aoa.push([`الدورات المحسوبة: من ${cycleFrom} حتى ${cycleTo} — الأرقام بإجمالي الدورة كاملة (26–25) وليست محصورة في الفترة المطلوبة`]);
 
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
@@ -7119,6 +7195,19 @@ window.saveHoliday = async () => {
   if (!date || !title) { toast('يُرجى تحديد التاريخ والمناسبة', 'error'); return; }
   const exemptEmployeeIds = Array.from(document.querySelectorAll('.hol-emp-cb:checked')).map(cb=>cb.value);
   try {
+    // منع تكرار التاريخ (مع استثناء الإجازة اللي بتتعدّل نفسها)
+    const dupSnap = await getDocs(query(collection(db,'officialHolidays'), where('date','==',date)));
+    if (dupSnap.docs.some(d => d.id !== window._editHolidayId)) { toast('توجد إجازة رسمية مسجّلة بنفس التاريخ بالفعل — عدّلها بدل إضافة أخرى', 'error'); return; }
+    // تعديل إجازة موجودة: لو التاريخ اتغيّر أو اتضاف مستثنين جدد، التصحيحات اللي اتعملت قبل كده على الطلبات مبترجعش لوحدها
+    if (window._editHolidayId) {
+      const oldSnap = await getDoc(doc(db,'officialHolidays',window._editHolidayId));
+      if (oldSnap.exists()) {
+        const o = oldSnap.data(); const newlyExempt = exemptEmployeeIds.filter(x => !(o.exemptEmployeeIds||[]).includes(x));
+        if (o.date !== date || newlyExempt.length) {
+          if (!(await confirmDialog('تنبيه: الطلبات التي عُدّلت تلقائيًا بسبب هذه الإجازة (إرجاع أيام للرصيد وتصحيح الكشف) لن تعود لحالتها السابقة عند تغيير التاريخ أو إضافة مستثنين. سيُطبَّق التصحيح على الوضع الجديد فقط، وراجع الطلبات المتأثرة يدويًا عند الحاجة. هل تريد المتابعة؟'))) return;
+        }
+      }
+    }
     if (window._editHolidayId) {
       await updateDoc(doc(db,'officialHolidays',window._editHolidayId), { date, title, exemptEmployeeIds });
       toast('تم تعديل بيانات الإجازة الرسمية بنجاح', 'success');
@@ -7268,12 +7357,15 @@ window.deleteAdvance = async (id) => {
 };
 
 // بيرجع الإجازة الرسمية ليوم معين لو موجودة (تُستخدم في الدخول اليومي والكيوسك)
-async function getHolidayForDate(dateStr, dbInst) {
+// opts.throwOnError: شاشات الأدمن تطلبه عشان خطأ القراءة ميتحوّلش بصمت لـ"اليوم مش إجازة". الكيوسك بيفضل بدونه (لو القراءة فشلت مبنمنعش الموظف يسجّل حضوره).
+// لو فيه أكتر من مستند لنفس التاريخ (بيانات قديمة) بنختار الأقدم إنشاءً بشكل ثابت بدل ترتيب عشوائي.
+async function getHolidayForDate(dateStr, dbInst, opts) {
   try {
     const snap = await getDocs(query(collection(dbInst,'officialHolidays'), where('date','==',dateStr)));
     if (snap.empty) return null;
-    return { id: snap.docs[0].id, ...snap.docs[0].data() };
-  } catch(e) { return null; }
+    const docs = [...snap.docs].sort((a,b)=> ((a.data().createdAt||0)-(b.data().createdAt||0)) || (a.id<b.id?-1:1));
+    return { id: docs[0].id, ...docs[0].data() };
+  } catch(e) { if (opts && opts.throwOnError) throw e; return null; }
 }
 
 // ══════════════════════════════════════════════
@@ -7354,7 +7446,7 @@ window.backupNow = async () => {
   btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جاري تجهيز النسخة...';
   const collections = ['employees','departments','shifts','shiftOverrides','attendance','dailyMarks',
     'monthlySheets','evaluations','leaveRequests','personalPermissionRequests','penaltyRewards',
-    'officialHolidays','advances','users','locations','settings','auditLog'];
+    'officialHolidays','advances','users','locations','settings','auditLog','employeeCodes'];
   try {
     const results = await Promise.all(collections.map(async name => {
       const snap = await getDocs(collection(db,name));
@@ -7476,6 +7568,15 @@ window._resolveConfirm = (val) => {
   const r = _confirmResolve; _confirmResolve = null;
   if (r) r(val);
 };
+// Escape أو الضغط على الخلفية = إلغاء (في نافذة المعلومات = "حسنًا") — بدون كده النافذة كانت تتقفل والـ Promise يفضل معلّق للأبد
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const ov = document.getElementById('mo-confirm');
+  if (ov && ov.classList.contains('open')) { e.preventDefault(); window._resolveConfirm(false); }
+});
+document.addEventListener('click', (e) => {
+  if (e.target && e.target.id === 'mo-confirm' && e.target.classList.contains('open')) window._resolveConfirm(false);
+});
 
 // Enter داخل أي خانة نصية (input) جوه أي مودال مفتوح بينادي دالة الحفظ الخاصة بيه تلقائيًا،
 // بدل ما تكون مضطر تدوس بالماوس على زرار الحفظ كل مرة. مش بتأثر على textarea (عشان مينفعش
